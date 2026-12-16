@@ -82,7 +82,10 @@ try {
         $t = [System.IO.File]::ReadAllText($_.FullName)
         $t = $t -replace 'private final String serverName = "[^"]+";', 'private final String serverName = "IkarisMC";'
         if ($t -notmatch "IkarisServerHooks") {
-            $t = $t -replace '(this\.pluginManager\.registerInterface\(JavaPluginLoader\.class\);)', "`$1`n        com.ikaris.core.IkarisServerHooks.onCraftServerInit(this);"
+            $t = $t -replace '(this\.pluginManager\.paperPluginManager\s*=\s*this\.paperPluginManager;)', "`$1`n        com.ikaris.core.IkarisServerHooks.onCraftServerInit(this);"
+            if ($t -notmatch 'IkarisServerHooks') {
+                $t = $t -replace '(this\.pluginManager\s*=\s*new\s+SimplePluginManager\([^;]+;)', "`$1`n        com.ikaris.core.IkarisServerHooks.onCraftServerInit(this);"
+            }
         }
         [System.IO.File]::WriteAllText($_.FullName, $t, $utf8NoBom)
         Write-Host "  -> Patched CraftServer.java ($($_.FullName))"
@@ -102,7 +105,7 @@ try {
     Get-ChildItem -Path $srcRoots -Recurse -Filter "DedicatedServer.java" | ForEach-Object {
         $t = [System.IO.File]::ReadAllText($_.FullName)
         if ($t -notmatch "onServerStarted") {
-            $t = [regex]::Replace($t, '(public\s+boolean\s+initServer\s*\([^)]*\)[^{]*\{)', "`$1`n        com.ikaris.core.IkarisBrand.verifyIntegrity(); com.ikaris.core.IkarisServerHooks.onServerStarted();", 1)
+            $t = [regex]::Replace($t, '((?:public|protected)\s+boolean\s+initServer\s*\([^)]*\)[^{]*\{)', "`$1`n        com.ikaris.core.IkarisBrand.verifyIntegrity();", 1)
         }
         [System.IO.File]::WriteAllText($_.FullName, $t, $utf8NoBom)
         Write-Host "  -> Patched DedicatedServer.java"
@@ -114,8 +117,11 @@ try {
         if ($t -notmatch "onServerTick") {
             $t = [regex]::Replace($t, '((?:public|protected)\s+void\s+tickServer\s*\([^)]*\)\s*\{)', "`$1`n        com.ikaris.core.IkarisServerHooks.onServerTick();", 1)
         }
+        if ($t -notmatch "onServerStarted") {
+            $t = [regex]::Replace($t, '(this\.server\.getPluginManager\(\)\.callEvent\(new\s+org\.bukkit\.event\.server\.ServerLoadEvent)', "com.ikaris.core.IkarisServerHooks.onServerStarted();`n        `$1", 1)
+        }
         if ($t -notmatch "onServerShutdown") {
-            $t = [regex]::Replace($t, '(public\s+void\s+stopServer\s*\([^)]*\)\s*\{)', "`$1`n        com.ikaris.core.IkarisServerHooks.onServerShutdown();", 1)
+            $t = [regex]::Replace($t, '((?:public|protected)\s+void\s+stopServer\s*\([^)]*\)\s*\{)', "`$1`n        com.ikaris.core.IkarisServerHooks.onServerShutdown();", 1)
         }
         $t = [regex]::Replace($t, '(public\s+String\s+getServerModName\s*\(\s*\)\s*\{[^}]*return\s+)"[^"]+";', "`$1`"IkarisMC`";", 1)
         [System.IO.File]::WriteAllText($_.FullName, $t, $utf8NoBom)
@@ -180,6 +186,13 @@ try {
         [System.IO.File]::WriteAllText($_.FullName, $t, $utf8NoBom)
         Write-Host "  -> Branded MinecraftServerGui.java as IkarisMC."
     }
+
+    # Verify all 4 lifecycle hooks were injected
+    $hookFiles = Get-ChildItem -Path $srcRoots -Recurse -Filter "*.java"
+    if (-not ($hookFiles | Select-String -SimpleMatch -Pattern "IkarisServerHooks.onCraftServerInit(this)" -Quiet)) { throw "CraftServer hook injection failed!" }
+    if (-not ($hookFiles | Select-String -SimpleMatch -Pattern "IkarisServerHooks.onServerStarted()" -Quiet)) { throw "MinecraftServer onServerStarted hook injection failed!" }
+    if (-not ($hookFiles | Select-String -SimpleMatch -Pattern "IkarisServerHooks.onServerTick()" -Quiet)) { throw "MinecraftServer onServerTick hook injection failed!" }
+    if (-not ($hookFiles | Select-String -SimpleMatch -Pattern "IkarisServerHooks.onServerShutdown()" -Quiet)) { throw "MinecraftServer onServerShutdown hook injection failed!" }
 
     Write-Host "[5/6] Compiling ikaris-server.jar..."
     ./gradlew createLeafclipJar --no-daemon --no-configuration-cache

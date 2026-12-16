@@ -70,10 +70,16 @@ public final class IkarisLeafBridge {
         int resolvedPathThreads = IkarisConfig.pathfindingThreads() > 0
                 ? Math.min(IkarisConfig.pathfindingThreads(), Math.max(1, cores))
                 : Math.max(1, Math.min(4, cores / 3));
-        setStaticBoolean("org.dreeam.leaf.config.modules.async.AsyncMobSpawning", "enabled", IkarisConfig.asyncMobSpawning());
+        // Only disable AsyncMobSpawning at runtime; enabling it before reboot could hit uninitialized boot pools
+        if (!IkarisConfig.asyncMobSpawning()) {
+            setStaticBoolean("org.dreeam.leaf.config.modules.async.AsyncMobSpawning", "enabled", false);
+        }
         setStaticBoolean("org.dreeam.leaf.config.modules.async.AsyncPathfinding", "enabled", IkarisConfig.asyncPathfinding());
         setStaticInt("org.dreeam.leaf.config.modules.async.AsyncPathfinding", "maxThreads", resolvedPathThreads);
-        setStaticBoolean("org.dreeam.leaf.config.modules.async.AsyncPlayerDataSave", "enabled", IkarisConfig.asyncPlayerSave());
+        // Only enable AsyncPlayerDataSave in-memory if Leaf initialized IO_POOL at boot (prevents NPE on first boot)
+        if (!IkarisConfig.asyncPlayerSave() || isStaticNonNull("org.dreeam.leaf.async.AsyncPlayerDataSaving", "IO_POOL")) {
+            setStaticBoolean("org.dreeam.leaf.config.modules.async.AsyncPlayerDataSave", "enabled", IkarisConfig.asyncPlayerSave());
+        }
         setStaticBoolean("org.dreeam.leaf.config.modules.async.SparklyPaperParallelWorldTicking", "enabled", IkarisConfig.experimentalParallelWorldTicking());
         setStaticBoolean("org.dreeam.leaf.config.modules.network.OptimizeNonFlushPacketSending", "enabled", IkarisConfig.experimentalOptimizeNonFlushPackets());
         setStaticBoolean("org.dreeam.leaf.config.modules.opt.FasterRandomGenerator", "enabled", IkarisConfig.experimentalUnsafeWorldgenRng());
@@ -246,6 +252,17 @@ public final class IkarisLeafBridge {
             f.setAccessible(true);
             f.setInt(null, value);
         } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean isStaticNonNull(String className, String fieldName) {
+        try {
+            Class<?> cls = Class.forName(className);
+            var f = cls.getDeclaredField(fieldName);
+            f.setAccessible(true);
+            return f.get(null) != null;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 

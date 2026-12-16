@@ -38,6 +38,7 @@ jobs:
 
       - name: Inject IkarisMC Sources, API & Hooks
         run: |
+          mkdir -p leaf-upstream/leaf-server/src/main/java leaf-upstream/leaf-api/src/main/java
           rm -rf leaf-upstream/leaf-server/src/main/java/com/ikaris
           cp -r ikaris-server/src/main/java/com/ikaris leaf-upstream/leaf-server/src/main/java/com/ikaris
           rm -rf leaf-upstream/leaf-api/src/main/java/com/ikaris
@@ -84,10 +85,9 @@ jobs:
               t = cs.read_text(encoding="utf-8")
               t = re.sub(r'private final String serverName = "[^"]+";', 'private final String serverName = "IkarisMC";', t)
               if "IkarisServerHooks" not in t:
-                  t = t.replace(
-                      "this.pluginManager.registerInterface(JavaPluginLoader.class);",
-                      "this.pluginManager.registerInterface(JavaPluginLoader.class);\n        com.ikaris.core.IkarisServerHooks.onCraftServerInit(this);"
-                  )
+                  t = re.sub(r"(this\.pluginManager\.paperPluginManager\s*=\s*this\.paperPluginManager;)", r"\1\n        com.ikaris.core.IkarisServerHooks.onCraftServerInit(this);", t, count=1)
+              if "IkarisServerHooks" not in t:
+                  t = re.sub(r"(this\.pluginManager\s*=\s*new\s+SimplePluginManager\([^;]+;)", r"\1\n        com.ikaris.core.IkarisServerHooks.onCraftServerInit(this);", t, count=1)
               cs.write_text(t, encoding="utf-8")
               print(f"Patched CraftServer.java ({cs})")
 
@@ -101,7 +101,7 @@ jobs:
           for ds in find_files("DedicatedServer.java"):
               t = ds.read_text(encoding="utf-8")
               if "onServerStarted" not in t:
-                  t = re.sub(r'(public\s+boolean\s+initServer\s*\([^)]*\)[^{]*\{)', r'\1\n        com.ikaris.core.IkarisBrand.verifyIntegrity(); com.ikaris.core.IkarisServerHooks.onServerStarted();', t, count=1)
+                  t = re.sub(r'((?:public|protected)\s+boolean\s+initServer\s*\([^)]*\)[^{]*\{)', r'\1\n        com.ikaris.core.IkarisBrand.verifyIntegrity();', t, count=1)
               ds.write_text(t, encoding="utf-8")
               print("Patched DedicatedServer.java")
 
@@ -109,8 +109,10 @@ jobs:
               t = ms.read_text(encoding="utf-8")
               if "onServerTick" not in t:
                   t = re.sub(r'((?:public|protected)\s+void\s+tickServer\s*\([^)]*\)\s*\{)', r'\1\n        com.ikaris.core.IkarisServerHooks.onServerTick();', t, count=1)
+              if "onServerStarted" not in t:
+                  t = re.sub(r'(this\.server\.getPluginManager\(\)\.callEvent\(new\s+org\.bukkit\.event\.server\.ServerLoadEvent)', r'com.ikaris.core.IkarisServerHooks.onServerStarted();\n        \1', t, count=1)
               if "onServerShutdown" not in t:
-                  t = re.sub(r'(public\s+void\s+stopServer\s*\([^)]*\)\s*\{)', r'\1\n        com.ikaris.core.IkarisServerHooks.onServerShutdown();', t, count=1)
+                  t = re.sub(r'((?:public|protected)\s+void\s+stopServer\s*\([^)]*\)\s*\{)', r'\1\n        com.ikaris.core.IkarisServerHooks.onServerShutdown();', t, count=1)
               t = re.sub(r'(public\s+String\s+getServerModName\s*\(\s*\)\s*\{[^}]*return\s+)"[^"]+";', r'\1"IkarisMC";', t, count=1)
               ms.write_text(t, encoding="utf-8")
               print("Patched MinecraftServer.java")
@@ -157,10 +159,10 @@ jobs:
               print("Branded MinecraftServerGui.java as IkarisMC.")
           PY
           # Fail early if upstream source layout changes and required hooks were not injected.
-          grep -Rqs 'IkarisServerHooks.onCraftServerInit(this)' leaf-upstream/leaf-server/src/main/java || { echo 'CraftServer hook injection failed' >&2; exit 1; }
-          grep -Rqs 'IkarisServerHooks.onServerStarted()' leaf-upstream/leaf-server/src/main/java || { echo 'DedicatedServer startup hook injection failed' >&2; exit 1; }
-          grep -Rqs 'IkarisServerHooks.onServerTick()' leaf-upstream/leaf-server/src/main/java || { echo 'MinecraftServer tick hook injection failed' >&2; exit 1; }
-          grep -Rqs 'IkarisServerHooks.onServerShutdown()' leaf-upstream/leaf-server/src/main/java || { echo 'MinecraftServer shutdown hook injection failed' >&2; exit 1; }
+          grep -Rqs 'IkarisServerHooks.onCraftServerInit(this)' leaf-upstream/leaf-server/src leaf-upstream/paper-server/src || { echo 'CraftServer hook injection failed' >&2; exit 1; }
+          grep -Rqs 'IkarisServerHooks.onServerStarted()' leaf-upstream/leaf-server/src leaf-upstream/paper-server/src || { echo 'DedicatedServer startup hook injection failed' >&2; exit 1; }
+          grep -Rqs 'IkarisServerHooks.onServerTick()' leaf-upstream/leaf-server/src leaf-upstream/paper-server/src || { echo 'MinecraftServer tick hook injection failed' >&2; exit 1; }
+          grep -Rqs 'IkarisServerHooks.onServerShutdown()' leaf-upstream/leaf-server/src leaf-upstream/paper-server/src || { echo 'MinecraftServer shutdown hook injection failed' >&2; exit 1; }
 
       - name: Build Leafclip Jar
         shell: bash
