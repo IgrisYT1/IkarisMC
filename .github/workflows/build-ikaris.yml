@@ -38,7 +38,7 @@ jobs:
 
       - name: Inject IkarisMC Sources, API & Hooks
         run: |
-          mkdir -p leaf-upstream/leaf-server/src/main/java leaf-upstream/leaf-api/src/main/java
+          mkdir -p leaf-upstream/leaf-server/src/main/java/com leaf-upstream/leaf-api/src/main/java/com
           rm -rf leaf-upstream/leaf-server/src/main/java/com/ikaris
           cp -r ikaris-server/src/main/java/com/ikaris leaf-upstream/leaf-server/src/main/java/com/ikaris
           rm -rf leaf-upstream/leaf-api/src/main/java/com/ikaris
