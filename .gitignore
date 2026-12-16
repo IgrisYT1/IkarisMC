@@ -1,0 +1,31 @@
+# Upstream clone, Gradle caches, and built JARs
+/leaf-upstream/
+/dist/
+/.gradle/
+/build/
+*.jar
+
+# Runtime server folders if tested in repo root
+/logs/
+/players/
+/ikaris/
+/world/
+/world_nether/
+/world_the_end/
+/plugins/
+/cache/
+/libraries/
+/versions/
+# Backups, compiled classes, logs, and IDE files
+/backups/
+/config/
+*.class
+*.log
+*.log.gz
+server.properties
+bukkit.yml
+spigot.yml
+purpur.yml
+.idea/
+*.iml
+.vscode/

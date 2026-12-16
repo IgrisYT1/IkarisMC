@@ -1,0 +1,212 @@
+package com.ikaris.core;
+
+import com.ikaris.core.concurrent.IkarisExecutors;
+import com.ikaris.core.concurrent.IkarisPerformanceMonitor;
+import com.ikaris.core.config.IkarisConfig;
+import org.bukkit.Bukkit;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerKickEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.server.ServerCommandEvent;
+import org.bukkit.event.world.WorldSaveEvent;
+import org.bukkit.plugin.Plugin;
+
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.LocalDateTime;
+import java.time.Instant;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Asynchronous categorized file logger:
+ * - logs/general.log (overall audit log for all events, alongside logs/latest.log)
+ * - logs/players.log + logs/players/<PlayerName>.log (per-player activity logs)
+ * - logs/chat.log, logs/commands.log, logs/deaths.log, logs/kicks.log, logs/world_save.log, logs/tps_drop.log, logs/crash.log
+ * (Server files ops.json, whitelist.json, banned-players.json, banned-ips.json, and usercache.json live in players/.)
+ */
+public final class IkarisAuditLogger implements Listener {
+
+    private static final DateTimeFormatter TS_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final IkarisAuditLogger INSTANCE = new IkarisAuditLogger();
+    private static final Path ALL_PLAYERS_FILE = Path.of("players", "players-names.txt");
+    private static final Set<String> KNOWN_PLAYERS = ConcurrentHashMap.newKeySet();
+
+    private IkarisAuditLogger() {}
+
+    public static void initLogFiles() {
+        IkarisExecutors.runIo(() -> {
+            try {
+                Files.createDirectories(Path.of("players"));
+                if (Files.exists(ALL_PLAYERS_FILE)) {
+                    for (String line : Files.readAllLines(ALL_PLAYERS_FILE, StandardCharsets.UTF_8)) {
+                        String trimmed = line.trim();
+                        if (!trimmed.isEmpty() && !trimmed.startsWith("#")) KNOWN_PLAYERS.add(trimmed);
+                    }
+                } else {
+                    Files.createFile(ALL_PLAYERS_FILE);
+                }
+                Path logsDir = Path.of("logs");
+                Files.createDirectories(logsDir);
+                Files.createDirectories(logsDir.resolve("players"));
+                for (String name : new String[]{
+                        "general.log", "chat.log", "commands.log", "players.log",
+                        "deaths.log", "kicks.log", "world_save.log", "tps_drop.log", "crash.log"
+                }) {
+                    Path p = logsDir.resolve(name);
+                    if (!Files.exists(p)) {
+                        Files.createFile(p);
+                    }
+                }
+                pruneOldLogs(logsDir, IkarisConfig.logRetentionDays());
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private static void pruneOldLogs(Path logsDir, int retentionDays) {
+        if (retentionDays <= 0) return;
+        Instant cutoff = Instant.now().minus(retentionDays, ChronoUnit.DAYS);
+        try (var stream = Files.walk(logsDir, 2)) {
+            stream.filter(Files::isRegularFile).forEach(p -> {
+                String name = p.getFileName().toString();
+                boolean isArchive = name.endsWith(".log.gz");
+                boolean isPlayerLog = p.getParent() != null && "players".equals(p.getParent().getFileName().toString()) && name.endsWith(".log");
+                if (!isArchive && !isPlayerLog) return;
+                try {
+                    if (Files.getLastModifiedTime(p).toInstant().isBefore(cutoff)) {
+                        Files.deleteIfExists(p);
+                    }
+                } catch (Exception ignored) {}
+            });
+        } catch (Exception ignored) {}
+    }
+
+    public static void register(Plugin plugin) {
+        if (plugin != null) {
+            Bukkit.getPluginManager().registerEvents(INSTANCE, plugin);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onChat(AsyncPlayerChatEvent event) {
+        if (!IkarisConfig.auditChatLog()) return;
+        String name = event.getPlayer().getName();
+        String msg = name + ": " + event.getMessage();
+        logCategoryAndGeneral("chat.log", "CHAT", msg);
+        logPlayer(name, "CHAT: " + event.getMessage());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlayerCommand(PlayerCommandPreprocessEvent event) {
+        if (!IkarisConfig.auditCommandLog()) return;
+        String name = event.getPlayer().getName();
+        String msg = name + " issued: " + event.getMessage();
+        logCategoryAndGeneral("commands.log", "CMD", msg);
+        logPlayer(name, "CMD: " + event.getMessage());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onConsoleCommand(ServerCommandEvent event) {
+        if (!IkarisConfig.auditCommandLog()) return;
+        logCategoryAndGeneral("commands.log", "CMD", "CONSOLE issued: /" + event.getCommand());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerJoin(PlayerJoinEvent event) {
+        var p = event.getPlayer();
+        String ip = p.getAddress() != null && p.getAddress().getAddress() != null
+                ? p.getAddress().getAddress().getHostAddress() : "unknown";
+        String msg = "JOIN " + p.getName() + " (" + p.getUniqueId() + ") from " + ip;
+        logCategoryAndGeneral("players.log", "PLAYER", msg);
+        logPlayer(p.getName(), msg);
+        if (KNOWN_PLAYERS.add(p.getName())) {
+            IkarisExecutors.runIo(() -> appendLine(ALL_PLAYERS_FILE, p.getName() + System.lineSeparator()));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        var p = event.getPlayer();
+        String msg = "QUIT " + p.getName() + " (" + p.getUniqueId() + ")";
+        logCategoryAndGeneral("players.log", "PLAYER", msg);
+        logPlayer(p.getName(), msg);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlayerKick(PlayerKickEvent event) {
+        var p = event.getPlayer();
+        String msg = p.getName() + " kicked: " + event.getReason();
+        logCategoryAndGeneral("kicks.log", "KICK", msg);
+        logPlayer(p.getName(), "KICK: " + event.getReason());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerDeath(PlayerDeathEvent event) {
+        var p = event.getEntity();
+        String deathMsg = event.getDeathMessage() != null ? event.getDeathMessage() : (p.getName() + " died");
+        logCategoryAndGeneral("deaths.log", "DEATH", deathMsg);
+        logPlayer(p.getName(), "DEATH: " + deathMsg);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onWorldSave(WorldSaveEvent event) {
+        IkarisPerformanceMonitor.notifyWorldSave();
+        double mspt = Bukkit.getAverageTickTime();
+        String flag = mspt > 45.0 ? " [HIGH-MSPT]" : "";
+        logCategoryAndGeneral("world_save.log", "WORLD", String.format(
+                "Saved world '%s' (chunks=%d, entities=%d, mspt=%.2fms)%s",
+                event.getWorld().getName(), event.getWorld().getLoadedChunks().length,
+                event.getWorld().getEntityCount(), mspt, flag));
+    }
+
+    public static void logCrash(String context, Throwable error) {
+        StringWriter sw = new StringWriter();
+        if (error != null) error.printStackTrace(new PrintWriter(sw));
+        String msg = context + (error != null ? " -> " + sw : "");
+        logCategoryAndGeneral("crash.log", "CRASH", msg);
+    }
+
+    public static void logGeneral(String msg) {
+        if (!IkarisConfig.auditEnabled() || msg == null) return;
+        String line = "[" + LocalDateTime.now().format(TS_FMT) + "] " + msg + System.lineSeparator();
+        IkarisExecutors.runIo(() -> appendLine(Path.of("logs", "general.log"), line));
+    }
+
+    public static void logCategoryAndGeneral(String fileName, String tag, String msg) {
+        if (!IkarisConfig.auditEnabled()) return;
+        String ts = "[" + LocalDateTime.now().format(TS_FMT) + "] ";
+        String line = ts + msg + System.lineSeparator();
+        String generalLine = ts + "[" + tag + "] " + msg + System.lineSeparator();
+        IkarisExecutors.runIo(() -> {
+            appendLine(Path.of("logs", fileName), line);
+            appendLine(Path.of("logs", "general.log"), generalLine);
+        });
+    }
+
+    private static void logPlayer(String playerName, String msg) {
+        if (!IkarisConfig.auditEnabled() || !IkarisConfig.auditPlayerLogs()) return;
+        String safeName = playerName.replaceAll("[^a-zA-Z0-9_.-]", "_");
+        String line = "[" + LocalDateTime.now().format(TS_FMT) + "] " + msg + System.lineSeparator();
+        IkarisExecutors.runIo(() -> appendLine(Path.of("logs", "players", safeName + ".log"), line));
+    }
+
+    private static void appendLine(Path p, String line) {
+        try {
+            Files.createDirectories(p.getParent());
+            Files.writeString(p, line, StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (Exception ignored) {}
+    }
+}

@@ -1,0 +1,90 @@
+package com.ikaris.core.concurrent;
+
+import com.ikaris.core.IkarisAuditLogger;
+import com.ikaris.core.network.IkarisDiscordAlerts;
+import com.ikaris.core.IkarisBrand;
+import com.ikaris.core.config.IkarisConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Prints the IkarisMC startup banner and monitors main-thread heartbeat ticks
+ * to dump stall diagnostics into logs/tps_drop.log if a tick freezes.
+ */
+public final class IkarisWatchdog {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(IkarisWatchdog.class);
+    private static final DateTimeFormatter TS_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static volatile long lastTickMs = System.currentTimeMillis();
+    private static volatile long lastStallReportMs = 0L;
+    private static volatile long lastEmergencySaveMs = 0L;
+    private static volatile Thread mainTickThread;
+
+    private IkarisWatchdog() {}
+
+    public static void printBanner() {
+        LOGGER.info("==========================================================");
+        IkarisBrand.verifyIntegrity();
+        LOGGER.info("  {} {} (Paperweight) | {}",
+                IkarisBrand.SERVER_BRAND, IkarisBrand.VERSION, IkarisBrand.madeBy());
+        LOGGER.info("  Workers: {} | ChunkWorkers: {} | CPUs: {}",
+                IkarisExecutors.workerCount(), IkarisExecutors.chunkWorkerCount(),
+                Runtime.getRuntime().availableProcessors());
+        LOGGER.info("==========================================================");
+    }
+
+    public static void start() {
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> IkarisAuditLogger.logCrash("Uncaught exception on thread " + t.getName(), e));
+        lastTickMs = System.currentTimeMillis();
+        IkarisExecutors.scheduledPool().scheduleAtFixedRate(() -> {
+            if (!IkarisConfig.watchdogEnabled()) return;
+            long now = System.currentTimeMillis();
+            long elapsed = now - lastTickMs;
+            long threshold = IkarisConfig.watchdogStallMs();
+            if (elapsed > threshold && (now - lastStallReportMs) > 15_000L) {
+                lastStallReportMs = now;
+                StringBuilder sb = new StringBuilder();
+                sb.append("[").append(LocalDateTime.now().format(TS_FMT)).append("] ")
+                  .append("WATCHDOG: Main thread stalled for ").append(elapsed).append(" ms!\n");
+                Thread t = mainTickThread;
+                if (t != null) {
+                    ThreadInfo info = ManagementFactory.getThreadMXBean().getThreadInfo(t.threadId(), 40);
+                    if (info != null) {
+                        for (StackTraceElement ste : info.getStackTrace()) {
+                            sb.append("    at ").append(ste).append("\n");
+                        }
+                    }
+                }
+                LOGGER.warn("Main tick stalled for {} ms — wrote thread dump to logs/tps_drop.log", elapsed);
+                String dump = sb.toString();
+                IkarisExecutors.runIo(() -> {
+                    try {
+                        Path log = Path.of("logs", "tps_drop.log");
+                        IkarisAuditLogger.logCategoryAndGeneral("crash.log", "STALL", "Main thread stalled for " + elapsed + " ms");
+                        IkarisDiscordAlerts.send("watchdog_stall", "IkarisMC Watchdog Stall",
+                                "Main server tick froze for **" + elapsed + " ms**. Thread dump saved to `logs/tps_drop.log`.",
+                                0xC0392B);
+                        Files.createDirectories(log.getParent());
+                        Files.writeString(log, dump, StandardCharsets.UTF_8,
+                                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                    } catch (Exception ignored) {}
+                });
+            }
+        }, 4, 2, TimeUnit.SECONDS);
+    }
+
+    public static void beat() {
+        mainTickThread = Thread.currentThread();
+        lastTickMs = System.currentTimeMillis();
+    }
+}

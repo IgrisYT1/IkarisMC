@@ -1,0 +1,207 @@
+name: Build IkarisMC
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout IkarisMC
+        uses: actions/checkout@v4
+
+      - name: Setup Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+          cache: 'gradle'
+
+      - name: Configure Git
+        run: |
+          git config --global user.name "IkarisMC Builder"
+          git config --global user.email "builder@ikarismc.local"
+
+      - name: Clone Winds-Studio/Leaf (ver/26.3)
+        run: |
+          git clone --branch ver/26.3 --depth 1 https://github.com/Winds-Studio/Leaf.git leaf-upstream
+
+      - name: Apply Leaf Patches
+        run: |
+          cd leaf-upstream
+          ./gradlew applyAllPatches --stacktrace --no-daemon --no-configuration-cache
+
+      - name: Inject IkarisMC Sources, API & Hooks
+        run: |
+          rm -rf leaf-upstream/leaf-server/src/main/java/com/ikaris
+          cp -r ikaris-server/src/main/java/com/ikaris leaf-upstream/leaf-server/src/main/java/com/ikaris
+          rm -rf leaf-upstream/leaf-api/src/main/java/com/ikaris
+          cp -r ikaris-api/src/main/java/com/ikaris leaf-upstream/leaf-api/src/main/java/com/ikaris
+          if [ -f ikaris-server/src/main/resources/logo.png ]; then
+            mkdir -p leaf-upstream/leaf-server/src/main/resources
+            if [ -f leaf-upstream/paper-server/src/main/resources/logo.png ]; then
+              cp ikaris-server/src/main/resources/logo.png leaf-upstream/paper-server/src/main/resources/logo.png
+              rm -f leaf-upstream/leaf-server/src/main/resources/logo.png
+            else
+              cp ikaris-server/src/main/resources/logo.png leaf-upstream/leaf-server/src/main/resources/logo.png
+            fi
+            cp ikaris-server/src/main/resources/logo.png leaf-upstream/leaf-server/src/main/resources/ikaris-logo.png
+          fi
+          if [ -f ikaris-server/src/main/resources/IkarisMC-Features.md ]; then
+            mkdir -p leaf-upstream/leaf-server/src/main/resources
+            cp ikaris-server/src/main/resources/IkarisMC-Features.md leaf-upstream/leaf-server/src/main/resources/IkarisMC-Features.md
+          fi
+          python3 - << 'PY'
+          import re
+          from pathlib import Path
+
+          roots = [
+              Path("leaf-upstream/leaf-server/src/main/java"),
+              Path("leaf-upstream/paper-server/src/main/java"),
+              Path("leaf-upstream/leaf-server/src/minecraft/java"),
+          ]
+          roots = [r for r in roots if r.exists()]
+
+          def find_files(name):
+              out = []
+              for r in roots:
+                  out.extend(r.rglob(name))
+              return out
+
+          for ap in find_files("AsyncPathfinding.java"):
+              t = ap.read_text(encoding="utf-8")
+              t = t.replace("public static boolean enabled = false;", "public static boolean enabled = true;")
+              t = t.replace("PathfindTaskRejectPolicy.FLUSH_ALL", "PathfindTaskRejectPolicy.CALLER_RUNS")
+              ap.write_text(t, encoding="utf-8")
+              print("Enabled AsyncPathfinding (CALLER_RUNS) by default.")
+
+          for cs in find_files("CraftServer.java"):
+              t = cs.read_text(encoding="utf-8")
+              t = re.sub(r'private final String serverName = "[^"]+";', 'private final String serverName = "IkarisMC";', t)
+              if "IkarisServerHooks" not in t:
+                  t = t.replace(
+                      "this.pluginManager.registerInterface(JavaPluginLoader.class);",
+                      "this.pluginManager.registerInterface(JavaPluginLoader.class);\n        com.ikaris.core.IkarisServerHooks.onCraftServerInit(this);"
+                  )
+              cs.write_text(t, encoding="utf-8")
+              print(f"Patched CraftServer.java ({cs})")
+
+          for dsp in find_files("DedicatedServerProperties.java"):
+              t = dsp.read_text(encoding="utf-8")
+              t_new = re.sub(r'("spawn-protection"\s*,\s*)16\b', r'\g<1>0', t)
+              if t_new != t:
+                  dsp.write_text(t_new, encoding="utf-8")
+                  print("Patched DedicatedServerProperties.java (spawn-protection default = 0)")
+
+          for ds in find_files("DedicatedServer.java"):
+              t = ds.read_text(encoding="utf-8")
+              if "onServerStarted" not in t:
+                  t = re.sub(r'(public\s+boolean\s+initServer\s*\([^)]*\)[^{]*\{)', r'\1\n        com.ikaris.core.IkarisBrand.verifyIntegrity(); com.ikaris.core.IkarisServerHooks.onServerStarted();', t, count=1)
+              ds.write_text(t, encoding="utf-8")
+              print("Patched DedicatedServer.java")
+
+          for ms in find_files("MinecraftServer.java"):
+              t = ms.read_text(encoding="utf-8")
+              if "onServerTick" not in t:
+                  t = re.sub(r'((?:public|protected)\s+void\s+tickServer\s*\([^)]*\)\s*\{)', r'\1\n        com.ikaris.core.IkarisServerHooks.onServerTick();', t, count=1)
+              if "onServerShutdown" not in t:
+                  t = re.sub(r'(public\s+void\s+stopServer\s*\([^)]*\)\s*\{)', r'\1\n        com.ikaris.core.IkarisServerHooks.onServerShutdown();', t, count=1)
+              t = re.sub(r'(public\s+String\s+getServerModName\s*\(\s*\)\s*\{[^}]*return\s+)"[^"]+";', r'\1"IkarisMC";', t, count=1)
+              ms.write_text(t, encoding="utf-8")
+              print("Patched MinecraftServer.java")
+
+          for mth in find_files("Mth.java"):
+              t = mth.read_text(encoding="utf-8")
+              if "IkarisNmsHooks" not in t:
+                  t_new = re.sub(r'(public\s+static\s+float\s+sin\s*\(\s*(?:final\s+)?double\s+(\w+)\s*\)\s*\{)', r'\1\n        if (com.ikaris.core.config.IkarisConfig.fastMathTrig()) return com.ikaris.core.concurrent.IkarisNmsHooks.fastSin(\2);', t, count=1)
+                  t_new = re.sub(r'(public\s+static\s+float\s+cos\s*\(\s*(?:final\s+)?double\s+(\w+)\s*\)\s*\{)', r'\1\n        if (com.ikaris.core.config.IkarisConfig.fastMathTrig()) return com.ikaris.core.concurrent.IkarisNmsHooks.fastCos(\2);', t_new, count=1)
+                  t_new = re.sub(r'(public\s+static\s+float\s+sin\s*\(\s*(?:final\s+)?float\s+(\w+)\s*\)\s*\{)', r'\1\n        if (com.ikaris.core.config.IkarisConfig.fastMathTrig()) return com.ikaris.core.concurrent.IkarisNmsHooks.fastSin(\2);', t_new, count=1)
+                  t_new = re.sub(r'(public\s+static\s+float\s+cos\s*\(\s*(?:final\s+)?float\s+(\w+)\s*\)\s*\{)', r'\1\n        if (com.ikaris.core.config.IkarisConfig.fastMathTrig()) return com.ikaris.core.concurrent.IkarisNmsHooks.fastCos(\2);', t_new, count=1)
+                  if t_new != t:
+                      mth.write_text(t_new, encoding="utf-8")
+                      print("Patched Mth.java with fast trig.")
+
+          for gs in find_files("GoalSelector.java"):
+              t = gs.read_text(encoding="utf-8")
+              if "goalSelectorRate" not in t:
+                  t_new = re.sub(r'this\.newGoalRate\b(?!\s*=)', 'com.ikaris.core.concurrent.IkarisNmsHooks.goalSelectorRate(this.newGoalRate)', t)
+                  if t_new != t:
+                      gs.write_text(t_new, encoding="utf-8")
+                      print("Patched GoalSelector.java with idle goal throttling.")
+
+          for api_root in [Path("leaf-upstream/paper-api/src/main/java"), Path("leaf-upstream/leaf-api/src/main/java")]:
+              if api_root.exists():
+                  for mp in api_root.rglob("MapPalette.java"):
+                      t = mp.read_text(encoding="utf-8")
+                      if "ikarisMapLut" not in t:
+                          lut_field = 'private static volatile byte[] ikarisMapLut; private static byte ikarisMatchFast(int r, int g, int b) { byte[] lut = ikarisMapLut; if (lut == null) { synchronized (MapPalette.class) { if (ikarisMapLut == null) { byte[] tmp = new byte[32768]; for (int r5=0;r5<32;r5++){int rr=(r5<<3)|(r5>>>2);for(int g5=0;g5<32;g5++){int gg=(g5<<3)|(g5>>>2);for(int b5=0;b5<32;b5++){int bb=(b5<<3)|(b5>>>2);int best=4;double bestD=Double.MAX_VALUE;for(int i=4;i<colors.length;i++){double d=getDistance(new java.awt.Color(rr,gg,bb),colors[i]);if(d<bestD){bestD=d;best=i;}}tmp[(r5<<10)|(g5<<5)|b5]=(byte)(best<128?best:-129+(best-127));}}} ikarisMapLut = tmp; } lut = ikarisMapLut; } } int cr=Math.max(0,Math.min(255,r)); int cg=Math.max(0,Math.min(255,g)); int cb=Math.max(0,Math.min(255,b)); return lut[((cr&0xF8)<<7)|((cg&0xF8)<<2)|(cb>>>3)]; }'
+                          t_new = re.sub(r'(public\s+static\s+byte\s+matchColor\s*\(\s*int\s+(\w+)\s*,\s*int\s+(\w+)\s*,\s*int\s+(\w+)\s*\)\s*\{)', r'\1\n        if (Boolean.parseBoolean(System.getProperty("ikaris.simdMapRendering", "true"))) return ikarisMatchFast(\2, \3, \4);', t, count=1)
+                          if t_new != t:
+                              t_new = re.sub(r'(public\s+(?:final\s+)?class\s+MapPalette\s*\{)', r'\1\n    ' + lut_field, t_new, count=1)
+                              mp.write_text(t_new, encoding="utf-8")
+                              print("Patched MapPalette.java with O(1) RGB555 LUT.")
+
+          for gui in find_files("MinecraftServerGui.java"):
+              t = gui.read_text(encoding="utf-8")
+              t = t.replace('"Leaf Minecraft server"', '"Ikaris Minecraft Server"').replace('"Purpur Minecraft server"', '"Ikaris Minecraft Server"').replace('"Minecraft server"', '"Ikaris Minecraft Server"')
+              t = t.replace('https://docs.papermc.io/paper/next-steps', 'https://github.com/IgrisYT1/IkarisMC')
+              t = t.replace('If you need help setting up your server you can visit:', 'IkarisMC | GitHub:')
+              if 'IkarisGuiTheme' not in t:
+                  t = re.sub(r'(\w+)\.setVisible\(true\);', r'\1.setVisible(true); com.ikaris.core.gui.IkarisGuiTheme.apply(\1);', t, count=1)
+              gui.write_text(t, encoding="utf-8")
+              print("Branded MinecraftServerGui.java as IkarisMC.")
+          PY
+          # Fail early if upstream source layout changes and required hooks were not injected.
+          grep -Rqs 'IkarisServerHooks.onCraftServerInit(this)' leaf-upstream/leaf-server/src/main/java || { echo 'CraftServer hook injection failed' >&2; exit 1; }
+          grep -Rqs 'IkarisServerHooks.onServerStarted()' leaf-upstream/leaf-server/src/main/java || { echo 'DedicatedServer startup hook injection failed' >&2; exit 1; }
+          grep -Rqs 'IkarisServerHooks.onServerTick()' leaf-upstream/leaf-server/src/main/java || { echo 'MinecraftServer tick hook injection failed' >&2; exit 1; }
+          grep -Rqs 'IkarisServerHooks.onServerShutdown()' leaf-upstream/leaf-server/src/main/java || { echo 'MinecraftServer shutdown hook injection failed' >&2; exit 1; }
+
+      - name: Build Leafclip Jar
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cd leaf-upstream
+          ./gradlew createLeafclipJar --stacktrace --no-daemon --no-configuration-cache
+          mkdir -p ../dist
+
+          SERVER_JAR="$(find leaf-server/build/libs -maxdepth 1 -type f -name '*leafclip*.jar' ! -name '*sources*' ! -name '*javadoc*' -printf '%s %p\n' | sort -nr | head -n1 | cut -d' ' -f2-)"
+          if [[ -z "$SERVER_JAR" || ! -f "$SERVER_JAR" ]]; then
+            echo "ERROR: createLeafclipJar completed but no leafclip server JAR was found." >&2
+            find leaf-server/build/libs -maxdepth 1 -type f -printf '%p (%s bytes)\n' || true
+            exit 1
+          fi
+          cp "$SERVER_JAR" ../dist/ikaris-server.jar
+
+          API_JAR="$(find leaf-api/build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*sources*' ! -name '*javadoc*' -printf '%s %p\n' 2>/dev/null | sort -nr | head -n1 | cut -d' ' -f2- || true)"
+          if [[ -n "$API_JAR" && -f "$API_JAR" ]]; then
+            cp "$API_JAR" ../dist/ikaris-api-1.0.0.jar
+          else
+            echo "ERROR: No publishable leaf-api JAR was produced." >&2
+            find leaf-api/build/libs -maxdepth 1 -type f -printf '%p (%s bytes)\n' || true
+            exit 1
+          fi
+
+          test -s ../dist/ikaris-server.jar
+          test -s ../dist/ikaris-api-1.0.0.jar
+          echo "Build outputs:"
+          ls -lh ../dist/
+
+      - name: Upload ikaris-server.jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: ikaris-server-leaf-26.3
+          path: dist/
+
+      - name: Publish GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

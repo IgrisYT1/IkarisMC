@@ -1,0 +1,484 @@
+package com.ikaris.core;
+
+import com.ikaris.api.HotspotSnapshot;
+import com.ikaris.api.IkarisAPI;
+import com.ikaris.command.IkarisQolCommands;
+import com.ikaris.core.concurrent.IkarisAdaptiveScaler;
+import com.ikaris.core.concurrent.IkarisAutoRestart;
+import com.ikaris.core.concurrent.IkarisExecutors;
+import com.ikaris.core.concurrent.IkarisPerformanceMonitor;
+import com.ikaris.core.concurrent.IkarisWatchdog;
+import com.ikaris.core.config.IkarisConfig;
+import com.ikaris.core.config.IkarisLeafBridge;
+import com.ikaris.core.network.IkarisAntiCheatBridge;
+import com.ikaris.core.network.IkarisSecurityMonitor;
+import com.ikaris.core.network.IkarisNetworkManager;
+import com.ikaris.entity.IkarisEntityManager;
+import com.ikaris.entity.IkarisLagGuard;
+import com.ikaris.gameplay.IkarisGameplayManager;
+import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.World;
+import org.bukkit.boss.BarColor;
+import org.bukkit.boss.BarStyle;
+import org.bukkit.boss.BossBar;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.player.PlayerCommandSendEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.plugin.Plugin;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Registers IkarisMC's built-in commands (/ikaris, /tps, /tpsbar, /threads, /entities, /creator, /ping, /uptime, /ram)
+ * and lifecycle hooks into the patched Leaf server.
+ */
+public final class IkarisServerHooks implements Listener {
+    private static final Logger LOGGER = LoggerFactory.getLogger(IkarisServerHooks.class);
+    private static final long START_MS = System.currentTimeMillis();
+    private static final Map<UUID, BossBar> TPS_BARS = new ConcurrentHashMap<>();
+    private static final Set<String> PLUGIN_SHOW_COMMANDS = Set.of(
+            "pl", "plugins", "bukkit:pl", "bukkit:plugins",
+            "ver", "version", "bukkit:ver", "bukkit:version",
+            "about", "bukkit:about", "icanhasbukkit",
+            "paper:version", "purpur:version", "leaf:version"
+    );
+    private static final Set<String> NON_OP_HIDDEN_COMMANDS = Set.of(
+            "ikaris", "tps", "tpsbar", "threads", "entities", "ram", "uptime",
+            "timings", "paper", "purpur", "leaf", "spigot", "bukkit:help", "bukkit:?",
+            "minecraft:help", "minecraft:me", "minecraft:tell", "minecraft:teammsg",
+            "minecraft:tm", "minecraft:trigger", "minecraft:w", "minecraft:msg"
+    );
+    private static final List<String> TPSBAR_OPTIONS = List.of("on", "off");
+    private static final IkarisServerHooks LISTENER = new IkarisServerHooks();
+    private static volatile boolean commandsRegistered = false;
+    private static volatile boolean serverBooted = false;
+    private static volatile boolean listenersRegistered = false;
+    private static volatile Plugin internalPlugin;
+    private static volatile boolean externalTabLogged = false;
+    private static final Set<String> EXTERNAL_TAB_PLUGINS = Set.of("tab", "tablist", "animatedtab", "bungeetablistplus", "titlemanager", "nametagedit");
+
+    private IkarisServerHooks() {}
+
+    /**
+     * Called by the patched CraftServer constructor after its command infrastructure exists.
+     * Reflection keeps this overlay independent of CraftServer implementation details at compile time.
+     */
+    public static void onCraftServerInit(Object craftServer) {
+        if (craftServer == null) {
+            LOGGER.warn("CraftServer initialization hook received a null server instance.");
+            return;
+        }
+        try {
+            Object commandMap = craftServer.getClass().getMethod("getCommandMap").invoke(craftServer);
+            if (commandMap instanceof org.bukkit.command.CommandMap map) {
+                registerCommands(map);
+            } else {
+                LOGGER.warn("Could not register IkarisMC commands: CraftServer.getCommandMap() returned an unsupported value.");
+            }
+        } catch (ReflectiveOperationException ex) {
+            LOGGER.error("Could not access CraftServer command map; IkarisMC commands were not registered.", ex);
+        }
+    }
+
+    /** Called once the dedicated server has completed its startup initialization. */
+    public static synchronized void onServerStarted() {
+        if (serverBooted) return;
+        serverBooted = true;
+        try {
+            onServerBoot();
+            registerListeners();
+            LOGGER.info("IkarisMC server lifecycle hooks registered.");
+        } catch (Throwable error) {
+            serverBooted = false;
+            LOGGER.error("IkarisMC startup initialization failed.", error);
+            throw new IllegalStateException("IkarisMC startup initialization failed", error);
+        }
+    }
+
+    public static void onServerBoot() {
+        IkarisBrand.verifyIntegrity();
+        IkarisConfig.load();
+        IkarisAuditLogger.initLogFiles();
+        IkarisExecutors.init();
+        IkarisWatchdog.printBanner();
+        IkarisWatchdog.start();
+        IkarisPerformanceMonitor.start();
+        IkarisNetworkManager.onBootAsync();
+        IkarisAPI.setProvider(new IkarisAPI.Provider() {
+            @Override public String version() { return IkarisBrand.VERSION; }
+            @Override public String brand() { return IkarisBrand.SERVER_BRAND; }
+            @Override public String creator() { return IkarisBrand.creator(); }
+            @Override public double peakMspt() { return IkarisPerformanceMonitor.peakMspt(); }
+            @Override public String lastHotspot() { return IkarisPerformanceMonitor.lastHotspot(); }
+            @Override public int totalTrackedMobs() { return IkarisEntityManager.lastTotalMobs(); }
+            @Override public int throttledMobCount() { return IkarisEntityManager.lastThrottledMobs(); }
+            @Override public boolean saveSmoothingActive() { return IkarisPerformanceMonitor.isSaveSmoothingActive(); }
+            @Override public List<HotspotSnapshot> topHotspots(World world, int limit) {
+                return IkarisPerformanceMonitor.snapshotHotspots(world, limit);
+            }
+        });
+        LOGGER.info("IkarisMC ({}) initialized | {} | Workers: {} | ChunkWorkers: {}",
+                IkarisBrand.SERVER_BRAND, IkarisBrand.madeBy(),
+                IkarisExecutors.workerCount(), IkarisExecutors.chunkWorkerCount());
+
+        IkarisExecutors.scheduledPool().scheduleAtFixedRate(() -> {
+            if (TPS_BARS.isEmpty()) return;
+            double[] tps = Bukkit.getTPS();
+            double curTps = tps.length > 0 ? Math.min(20.0, tps[0]) : 20.0;
+            double mspt = Bukkit.getAverageTickTime();
+            Runtime rt = Runtime.getRuntime();
+            long usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
+            long maxMb = rt.maxMemory() / (1024 * 1024);
+            BarColor color = curTps >= 19.0 ? BarColor.GREEN : (curTps >= 16.0 ? BarColor.YELLOW : BarColor.RED);
+            String title = String.format("TPS: %.1f | MSPT: %.1f ms | RAM: %d/%d MB", curTps, mspt, usedMb, maxMb);
+            double progress = Math.max(0.0, Math.min(1.0, curTps / 20.0));
+            for (var entry : TPS_BARS.entrySet()) {
+                Player p = Bukkit.getPlayer(entry.getKey());
+                if (p == null || !p.isOnline()) {
+                    entry.getValue().removeAll();
+                    TPS_BARS.remove(entry.getKey());
+                    continue;
+                }
+                BossBar bar = entry.getValue();
+                bar.setTitle(title);
+                bar.setColor(color);
+                bar.setProgress(progress);
+            }
+        }, 1, 1, TimeUnit.SECONDS);
+    }
+
+    public static void registerListeners() {
+        if (listenersRegistered) return;
+        listenersRegistered = true;
+        org.bukkit.plugin.PluginDescriptionFile desc = new org.bukkit.plugin.PluginDescriptionFile(
+                "IkarisMC", IkarisBrand.VERSION, "com.ikaris.core.IkarisServerHooks");
+        java.util.logging.Logger jul = java.util.logging.Logger.getLogger("IkarisMC");
+        Plugin internal = (Plugin) java.lang.reflect.Proxy.newProxyInstance(
+                Plugin.class.getClassLoader(),
+                new Class<?>[]{Plugin.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "isEnabled" -> true;
+                    case "getName", "toString" -> "IkarisMC";
+                    case "getDescription", "getPluginMeta" -> desc;
+                    case "getLogger" -> jul;
+                    case "getServer" -> Bukkit.getServer();
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    case "equals" -> args != null && args.length == 1 && proxy == args[0];
+                    default -> method.getReturnType() == boolean.class ? false
+                            : (method.getReturnType() == int.class ? 0 : null);
+                });
+        registerListeners(internal);
+    }
+
+    public static void registerListeners(Plugin plugin) {
+        internalPlugin = plugin;
+        Bukkit.getPluginManager().registerEvents(LISTENER, plugin);
+        IkarisAuditLogger.register(plugin);
+        IkarisLagGuard.register(plugin);
+        IkarisGameplayManager.register(plugin);
+        IkarisNetworkManager.register(plugin);
+        IkarisAntiCheatBridge.register(plugin);
+        IkarisSecurityMonitor.register(plugin);
+        IkarisAutoRestart.start(plugin);
+        Bukkit.getScheduler().runTask(plugin, IkarisLeafBridge::importMissingDefaultsFromServerYamls);
+        Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            if (!IkarisConfig.tabPingIndicator() || hasExternalTabPlugin()) return;
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                updateTabPing(p);
+            }
+        }, 40L, 40L);
+    }
+
+    private static boolean hasExternalTabPlugin() {
+        for (Plugin pl : Bukkit.getPluginManager().getPlugins()) {
+            if (pl.isEnabled() && EXTERNAL_TAB_PLUGINS.contains(pl.getName().toLowerCase())) {
+                if (!externalTabLogged) {
+                    externalTabLogged = true;
+                    LOGGER.info("External tab plugin '{}' detected; disabling built-in IkarisMC tab ping indicator.", pl.getName());
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void updateTabPing(Player p) {
+        if (p == null || !p.isOnline()) return;
+        int ping = Math.max(0, p.getPing());
+        String color = ping <= 60 ? "\u00A7a" : (ping <= 150 ? "\u00A7e" : "\u00A7c");
+        String current = p.getPlayerListName();
+        String base = current.replaceFirst("\\s*\u00A78\\[\u00A7[aec]\\d+ms\u00A78\\]$", "");
+        String updated = base + " \u00A78[" + color + ping + "ms\u00A78]";
+        if (!updated.equals(current)) {
+            p.setPlayerListName(updated);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerJoinTabPing(PlayerJoinEvent event) {
+        if (!IkarisConfig.tabPingIndicator() || hasExternalTabPlugin() || internalPlugin == null) return;
+        Player p = event.getPlayer();
+        Bukkit.getScheduler().runTaskLater(internalPlugin, () -> {
+            if (IkarisConfig.tabPingIndicator() && !hasExternalTabPlugin()) {
+                updateTabPing(p);
+            }
+        }, 10L);
+    }
+
+    private static boolean isAdmin(CommandSender sender, String extraPerm) {
+        return sender.isOp() || sender.hasPermission("ikaris.admin") || sender.hasPermission(extraPerm);
+    }
+
+    private static boolean isNamespaceBlocked(String lowerCmd) {
+        return lowerCmd.startsWith("bukkit:") || lowerCmd.startsWith("spigot:")
+                || lowerCmd.startsWith("paper:") || lowerCmd.startsWith("purpur:")
+                || lowerCmd.startsWith("leaf:") || lowerCmd.startsWith("ikaris:");
+    }
+
+    private static boolean isRestrictedUnusedCommand(String lowerCmd) {
+        return PLUGIN_SHOW_COMMANDS.contains(lowerCmd)
+                || NON_OP_HIDDEN_COMMANDS.contains(lowerCmd)
+                || isNamespaceBlocked(lowerCmd);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onAdminOnlyCommand(PlayerCommandPreprocessEvent event) {
+        Player player = event.getPlayer();
+        String msg = event.getMessage().trim().toLowerCase();
+        String cmd = msg.startsWith("/") ? msg.substring(1).split("\\s+")[0] : "";
+        boolean whitelistedOp = canShowPlugins(player);
+
+        if (IkarisConfig.restrictSeedCommand() && ("seed".equals(cmd) || "minecraft:seed".equals(cmd))) {
+            if (!whitelistedOp && !isAdmin(player, "ikaris.seed")) {
+                event.setCancelled(true);
+                player.sendMessage(ChatColor.RED + "No permission.");
+                return;
+            }
+            if (IkarisConfig.pluginShowWhitelistEnabled() && !whitelistedOp) {
+                event.setCancelled(true);
+                player.sendMessage(ChatColor.RED + "No permission.");
+                return;
+            }
+        }
+        if (IkarisConfig.pluginShowWhitelistEnabled() && isRestrictedUnusedCommand(cmd) && !whitelistedOp) {
+            event.setCancelled(true);
+            player.sendMessage(ChatColor.RED + "No permission.");
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onCommandSend(PlayerCommandSendEvent event) {
+        Player player = event.getPlayer();
+        boolean whitelistedOp = canShowPlugins(player);
+        if (IkarisConfig.pluginShowWhitelistEnabled() && whitelistedOp) {
+            return;
+        }
+        if (!IkarisConfig.pluginShowWhitelistEnabled() && player.isOp()) {
+            return;
+        }
+
+        if (IkarisConfig.restrictSeedCommand()) {
+            event.getCommands().remove("seed");
+            event.getCommands().remove("minecraft:seed");
+        }
+        event.getCommands().removeIf(cmd -> isRestrictedUnusedCommand(cmd.toLowerCase()));
+    }
+
+    private static boolean canShowPlugins(Player player) {
+        return player.isOp()
+                && IkarisConfig.isPluginShowWhitelisted(player.getName(), player.getUniqueId().toString());
+    }
+
+    /** Internal lifecycle plugin handle for scheduling Bukkit-safe callbacks. */
+    public static Plugin internalPlugin() {
+        return internalPlugin;
+    }
+
+    public static void onServerTick() {
+        IkarisWatchdog.beat();
+        IkarisPerformanceMonitor.onTick();
+        IkarisEntityManager.tick();
+        IkarisLagGuard.tick();
+        IkarisAdaptiveScaler.tick();
+    }
+
+    public static void onServerShutdown() {
+        for (BossBar bar : TPS_BARS.values()) bar.removeAll();
+        TPS_BARS.clear();
+        IkarisAutoRestart.clearBar();
+        IkarisNetworkManager.onShutdown();
+        IkarisExecutors.shutdown();
+    }
+
+    public static void registerCommands(org.bukkit.command.CommandMap map) {
+        Command tpsCmd = new Command("tps") {
+            @Override
+            public boolean execute(CommandSender sender, String label, String[] args) {
+                if (!isAdmin(sender, "ikaris.tps")) {
+                    sender.sendMessage(ChatColor.RED + "No permission.");
+                    return true;
+                }
+                double[] tps = Bukkit.getTPS();
+                double t1 = tps.length > 0 ? Math.min(20.0, tps[0]) : 20.0;
+                double t5 = tps.length > 1 ? Math.min(20.0, tps[1]) : 20.0;
+                double t15 = tps.length > 2 ? Math.min(20.0, tps[2]) : 20.0;
+                int chunks = 0;
+                int entities = 0;
+                for (World w : Bukkit.getWorlds()) {
+                    chunks += w.getLoadedChunks().length;
+                    entities += w.getEntityCount();
+                }
+                String cause = IkarisPerformanceMonitor.diagnoseBottleneck();
+                boolean healthy = "Healthy".equals(cause) && t1 >= 19.5;
+                String reason = healthy ? "Healthy" : cause;
+                if (!healthy && !"None".equals(IkarisPerformanceMonitor.lastHotspot())) {
+                    reason += " (Hotspot: " + IkarisPerformanceMonitor.lastHotspot() + ")";
+                }
+                ChatColor reasonColor = healthy ? ChatColor.GREEN : ChatColor.RED;
+                sender.sendMessage(ChatColor.AQUA + String.format(
+                        "TPS (1m, 5m, 15m): %.2f, %.2f, %.2f", t1, t5, t15));
+                sender.sendMessage(ChatColor.GRAY + String.format(
+                        "Chunks Loaded: %d | Loaded Entities: %d", chunks, entities));
+                sender.sendMessage(ChatColor.GRAY + "Reason: " + reasonColor + reason);
+                return true;
+            }
+        };
+        tpsCmd.setPermission("ikaris.admin");
+        map.register("ikaris", tpsCmd);
+        map.getKnownCommands().put("tps", tpsCmd);
+
+        Command seedCmd = map.getCommand("seed");
+        if (seedCmd != null) seedCmd.setPermission("ikaris.admin");
+
+        if (commandsRegistered) return;
+        commandsRegistered = true;
+
+        Command creatorCmd = new Command("creator") {
+            @Override
+            public boolean execute(CommandSender sender, String label, String[] args) {
+                sender.sendMessage(ChatColor.AQUA + IkarisBrand.SERVER_BRAND + " " + ChatColor.GOLD + IkarisBrand.madeBy());
+                return true;
+            }
+        };
+        creatorCmd.setAliases(List.of("creators"));
+        map.register("ikaris", creatorCmd);
+
+        map.register("ikaris", new Command("threads") {
+            @Override
+            public boolean execute(CommandSender sender, String label, String[] args) {
+                sender.sendMessage(ChatColor.AQUA + String.format(
+                        "IkarisMC Multithreading | Workers: %d (active %d) | ChunkWorkers: %d (active %d) | IOQueue: %d/64",
+                        IkarisExecutors.workerCount(), IkarisExecutors.activeWorkerTasks(),
+                        IkarisExecutors.chunkWorkerCount(), IkarisExecutors.activeChunkTasks(),
+                        IkarisExecutors.ioQueueSize()));
+                return true;
+            }
+        });
+
+        map.register("ikaris", new Command("ping") {
+            @Override
+            public boolean execute(CommandSender sender, String label, String[] args) {
+                if (sender instanceof Player p) {
+                    sender.sendMessage(ChatColor.GREEN + "Ping: " + p.getPing() + " ms");
+                } else {
+                    sender.sendMessage("Console ping: 0 ms");
+                }
+                return true;
+            }
+        });
+
+        map.register("ikaris", new Command("uptime") {
+            @Override
+            public boolean execute(CommandSender sender, String label, String[] args) {
+                long sec = Math.max(0L, (System.currentTimeMillis() - START_MS) / 1000L);
+                long h = sec / 3600, m = (sec % 3600) / 60, s = sec % 60;
+                sender.sendMessage(ChatColor.AQUA + String.format("Uptime: %dh %dm %ds", h, m, s));
+                return true;
+            }
+        });
+
+        map.register("ikaris", new Command("ram") {
+            @Override
+            public boolean execute(CommandSender sender, String label, String[] args) {
+                Runtime rt = Runtime.getRuntime();
+                long used = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
+                long total = rt.totalMemory() / (1024 * 1024);
+                long max = rt.maxMemory() / (1024 * 1024);
+                sender.sendMessage(ChatColor.AQUA + String.format("RAM: %d MB used / %d MB allocated / %d MB max", used, total, max));
+                return true;
+            }
+        });
+
+        IkarisEntityManager.registerCommand(map);
+        IkarisQolCommands.register(map);
+
+        Command tpsBarCmd = new Command("tpsbar") {
+            @Override
+            public boolean execute(CommandSender sender, String label, String[] args) {
+                if (!isAdmin(sender, "ikaris.tpsbar")) {
+                    sender.sendMessage(ChatColor.RED + "No permission.");
+                    return true;
+                }
+                if (!(sender instanceof Player p)) return true;
+                String mode = args.length > 0 ? args[0].toLowerCase() : "toggle";
+                if ("off".equals(mode)) {
+                    BossBar existing = TPS_BARS.remove(p.getUniqueId());
+                    if (existing != null) existing.removeAll();
+                    p.sendMessage(ChatColor.YELLOW + "TPS bar disabled.");
+                    return true;
+                }
+                if ("on".equals(mode)) {
+                    if (!TPS_BARS.containsKey(p.getUniqueId())) {
+                        BossBar bar = Bukkit.createBossBar("TPS: 20.0 | MSPT: 0.0 ms", BarColor.GREEN, BarStyle.SOLID);
+                        bar.addPlayer(p);
+                        TPS_BARS.put(p.getUniqueId(), bar);
+                    }
+                    p.sendMessage(ChatColor.GREEN + "TPS bar enabled.");
+                    return true;
+                }
+                BossBar existing = TPS_BARS.remove(p.getUniqueId());
+                if (existing != null) {
+                    existing.removeAll();
+                    p.sendMessage(ChatColor.YELLOW + "TPS bar disabled.");
+                } else {
+                    BossBar bar = Bukkit.createBossBar("TPS: 20.0 | MSPT: 0.0 ms", BarColor.GREEN, BarStyle.SOLID);
+                    bar.addPlayer(p);
+                    TPS_BARS.put(p.getUniqueId(), bar);
+                    p.sendMessage(ChatColor.GREEN + "TPS bar enabled.");
+                }
+                return true;
+            }
+
+            @Override
+            public List<String> tabComplete(CommandSender sender, String alias, String[] args) {
+                if (!isAdmin(sender, "ikaris.tpsbar")) return List.of();
+                if (args.length == 1) {
+                    String prefix = args[0].toLowerCase();
+                    List<String> out = new ArrayList<>();
+                    for (String opt : TPSBAR_OPTIONS) {
+                        if (opt.startsWith(prefix)) out.add(opt);
+                    }
+                    return out;
+                }
+                return List.of();
+            }
+        };
+        tpsBarCmd.setPermission("ikaris.admin");
+        map.register("ikaris", tpsBarCmd);
+    }
+}

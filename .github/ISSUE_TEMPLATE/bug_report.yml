@@ -1,0 +1,33 @@
+name: Bug Report
+description: Report a bug, crash, or plugin compatibility issue in IkarisMC
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: IkarisMC & Java Version
+      placeholder: "e.g. IkarisMC 1.0.0, Java 25"
+    validations:
+      required: true
+  - type: textarea
+    id: plugins
+    attributes:
+      label: Installed Plugins
+      placeholder: "e.g. EssentialsX, GrimAC, Vulcan, SkinsRestorer, ClearLag, Chunky"
+    validations:
+      required: false
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and steps to reproduce.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs
+      description: Paste relevant lines from logs/crash.log or logs/tps_drop.log (redact any IPs or Discord webhook URLs).
+    validations:
+      required: false

@@ -1,0 +1,86 @@
+package com.ikaris.core.network;
+
+import com.ikaris.core.concurrent.IkarisExecutors;
+import com.ikaris.core.config.IkarisConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Opt-in async Discord webhook alerts for TPS drops, Watchdog stalls, and LagGuard spikes.
+ */
+public final class IkarisDiscordAlerts {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(IkarisDiscordAlerts.class);
+    private static final Map<String, Long> LAST_SENT = new ConcurrentHashMap<>();
+    private static final long COOLDOWN_MS = 60_000L;
+    private static final HttpClient CLIENT = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();
+
+    private IkarisDiscordAlerts() {}
+
+    public static void send(String alertKey, String title, String message, int colorRgb) {
+        if (!IkarisConfig.discordWebhookEnabled()) return;
+        sendToUrl(IkarisConfig.discordWebhookUrl(), alertKey, title, message, colorRgb);
+    }
+
+    public static void sendToUrl(String url, String alertKey, String title, String message, int colorRgb) {
+        if (url == null || url.isBlank() || !url.startsWith("https://")) return;
+
+        long now = System.currentTimeMillis();
+        Long prev = LAST_SENT.get(alertKey);
+        if (prev != null && (now - prev) < COOLDOWN_MS) return;
+        LAST_SENT.put(alertKey, now);
+
+        String payload = "{\"username\":\"IkarisMC Alerts\",\"embeds\":[{\"title\":\""
+                + escapeJson(title)
+                + "\",\"description\":\""
+                + escapeJson(message)
+                + "\",\"color\":" + colorRgb + "}]}";
+
+        IkarisExecutors.runIo(() -> {
+            try {
+                HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                        .timeout(Duration.ofSeconds(10))
+                        .header("Content-Type", "application/json")
+                        .header("User-Agent", "IkarisMC/1.0.0")
+                        .POST(HttpRequest.BodyPublishers.ofString(payload))
+                        .build();
+                HttpResponse<Void> resp = CLIENT.send(req, HttpResponse.BodyHandlers.discarding());
+                if (resp.statusCode() >= 400) {
+                    LOGGER.warn("[IkarisMC Alerts] Discord webhook returned HTTP {}", resp.statusCode());
+                }
+            } catch (Throwable t) {
+                LOGGER.warn("[IkarisMC Alerts] Failed to send webhook: {}", t.getMessage());
+            }
+        });
+    }
+
+    private static String escapeJson(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length() + 16);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> {
+                    if (c < 0x20) sb.append(' ');
+                    else sb.append(c);
+                }
+            }
+        }
+        return sb.toString();
+    }
+}

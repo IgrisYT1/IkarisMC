@@ -1,0 +1,19 @@
+name: Feature Request
+description: Suggest a new optimization, command, or QoL tweak for IkarisMC
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature Summary
+      description: Describe the feature and how it helps survival/SMP servers.
+    validations:
+      required: true
+  - type: checkboxes
+    id: compatibility
+    attributes:
+      label: Compatibility Check
+      options:
+        - label: Does not nerf vanilla farms or break plugin compatibility
+          required: true

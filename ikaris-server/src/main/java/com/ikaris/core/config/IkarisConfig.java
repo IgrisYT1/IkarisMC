@@ -1,0 +1,690 @@
+package com.ikaris.core.config;
+
+import org.bukkit.configuration.file.YamlConfiguration;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * Central configuration for IkarisMC (ikaris/ikaris.yml) using Bukkit YamlConfiguration.
+ * Sections and keys are ordered A-Z, with experimental-unsafe placed last below a warning header.
+ */
+public final class IkarisConfig {
+
+    // Alerts (A-Z)
+    private static volatile boolean altAccountDiscordAlerts = true;
+    private static volatile String altAccountDiscordWebhookUrl = "";
+    private static volatile boolean anticheatDiscordAlerts = true;
+    private static volatile String anticheatDiscordWebhookUrl = "";
+    private static volatile int anticheatMinVl = 5;
+    private static volatile boolean discordWebhookEnabled = false;
+    private static volatile boolean discordWebhookTpsAlerts = false;
+    private static volatile double discordWebhookTpsThreshold = 18.0;
+    private static volatile String discordWebhookUrl = "";
+    private static volatile String emergencySaveDiscordWebhookUrl = "";
+    private static volatile boolean griefWarningDiscordAlerts = true;
+    private static volatile String griefWarningDiscordWebhookUrl = "";
+    private static volatile int griefWarningMaxPlaytimeMinutes = 30;
+
+    // Gameplay & QoL (A-Z)
+    private static volatile boolean anvilColorCodes = true;
+    private static volatile boolean armorStandArms = true;
+    private static volatile boolean bedClickResetsPhantoms = false;
+    private static volatile boolean coloredSigns = true;
+    private static volatile boolean deathCoordsMessage = true;
+    private static volatile boolean disableBedExplosion = false;
+    private static volatile boolean disableCreeperGrief = false;
+    private static volatile boolean disableCropTrampling = false;
+    private static volatile boolean disableEndermanGrief = false;
+    private static volatile boolean disableExplosionBlockDamage = false;
+    private static volatile boolean disableGhastGrief = false;
+    private static volatile boolean disablePhantoms = false;
+    private static volatile boolean doubleDoorSync = true;
+    private static volatile boolean enderPearlDamage = true;
+    private static volatile boolean fastVillagerRestock = false;
+    private static volatile boolean invisibleItemFrames = false;
+    private static volatile boolean playerHeadDrops = true;
+    private static volatile boolean removeAnvilRepairCap = true;
+    private static volatile boolean silkTouchSpawners = false;
+    private static volatile boolean tabPingIndicator = true;
+
+    // Lag Guard (A-Z)
+    private static volatile boolean lagGuardEnabled = true;
+    private static volatile boolean lagGuardHopperThrottle = true;
+    private static volatile int maxMobsPerChunk = 32;
+    private static volatile boolean lagGuardMobCapCleanup = true;
+    private static volatile double lagGuardMsptThreshold = 45.0;
+    private static volatile boolean lagGuardRedstoneThrottle = true;
+
+    // Logging (A-Z)
+    private static volatile boolean auditEnabled = true;
+    private static volatile boolean auditChatLog = true;
+    private static volatile boolean auditCommandLog = true;
+    private static volatile boolean auditPlayerLogs = true;
+    private static volatile int logRetentionDays = 14;
+
+    // Network (A-Z)
+    private static volatile boolean autoUpnp = false;
+
+    private static volatile YamlConfiguration lastLoadedConfig = new YamlConfiguration();
+
+    // Performance (A-Z)
+    private static volatile boolean adaptiveDistanceEnabled = true;
+    private static volatile int maxSimulationDistance = 10;
+    private static volatile int maxViewDistance = 12;
+    private static volatile int minSimulationDistance = 4;
+    private static volatile int minViewDistance = 6;
+    private static volatile boolean asyncEntityTracking = true;
+    private static volatile boolean asyncMobSpawning = true;
+    private static volatile boolean asyncPathfinding = true;
+    private static volatile boolean asyncPlayerSave = true;
+    private static volatile int autoRestartHours = 0;
+    private static volatile boolean biomeLightCache = true;
+    private static volatile boolean dabEnabled = true;
+    private static volatile long emergencySaveStallMs = 25000L;
+    private static volatile int denseMobAiCapPerChunk = 16;
+    private static volatile double entityActivationRange = 48.0;
+    private static volatile boolean entityAiOptimizer = true;
+    private static volatile boolean fastBlockEntityIsRemoved = true;
+    private static volatile boolean fastDistanceFma = true;
+    private static volatile boolean fastMathTrig = true;
+    private static volatile boolean fastRandom = true;
+    private static volatile boolean goalSelectorThrottling = true;
+    private static volatile boolean optimizePathFollow = true;
+    private static volatile boolean sensorThrottling = true;
+    private static volatile boolean simdMapRendering = true;
+    private static volatile boolean skipEmptyEventChecks = true;
+    private static volatile boolean skipUnloadedChunkEdgeChecks = true;
+    private static volatile boolean stationaryEntitySkip = true;
+    private static volatile boolean stuckMobAiBackoff = true;
+    private static volatile boolean tpsDropMonitor = true;
+    private static volatile double villagerActivationRange = 24.0;
+    private static volatile boolean villagerBoxAiPause = true;
+    private static volatile boolean villagerPoiCooldown = true;
+    private static volatile boolean watchdogEnabled = true;
+    private static volatile long watchdogStallMs = 5000L;
+    private static volatile int chunkThreads = 0; // 0 = auto
+    private static volatile int pathfindingThreads = 0; // 0 = auto
+    private static volatile int workerThreads = 0; // 0 = auto
+    private static volatile boolean worldSaveSmoothing = true;
+
+    // Security (A-Z)
+    private static volatile boolean connectionThrottlePerIp = false;
+    private static volatile int maxConnectionsPerIpPerSec = 1;
+    private static volatile Set<String> pluginShowWhitelist = Set.of();
+    private static final Path PLUGIN_WHITELIST_FILE = Path.of("players", "cmd-whitelist.json");
+    private static volatile boolean pluginShowWhitelistEnabled = true;
+    private static volatile boolean restrictSeedCommand = true;
+
+    // Experimental / Plugin-Risk (bottom of file, false by default, A-Z)
+    private static volatile boolean experimentalOptimizeNonFlushPackets = false;
+    private static volatile boolean experimentalParallelWorldTicking = false;
+    private static volatile boolean experimentalUnsafeWorldgenRng = false;
+
+    private IkarisConfig() {}
+
+    public static synchronized void load() {
+        File dir = new File("ikaris");
+        if (!dir.exists()) dir.mkdirs();
+        File file = new File(dir, "ikaris.yml");
+        YamlConfiguration cfg = file.exists() ? YamlConfiguration.loadConfiguration(file) : new YamlConfiguration();
+
+        cfg.options().indent(2);
+        cfg.options().width(120);
+        cfg.options().setHeader(List.of(
+                "==========================================================",
+                "  IkarisMC Configuration (ikaris/ikaris.yml)",
+                "  Reload live with: /ikaris reload",
+                "=========================================================="
+        ));
+
+        // 1. Alerts (A-Z)
+        cfg.addDefault("alerts.alt-account-discord-alerts", true);
+        cfg.addDefault("alerts.alt-account-discord-webhook-url", "");
+        cfg.addDefault("alerts.anticheat-discord-alerts", true);
+        cfg.addDefault("alerts.anticheat-discord-webhook-url", "");
+        cfg.addDefault("alerts.anticheat-min-vl", 5);
+        cfg.addDefault("alerts.discord-webhook-enabled", false);
+        cfg.addDefault("alerts.discord-webhook-tps-alerts", false);
+        cfg.addDefault("alerts.discord-webhook-tps-threshold", 18.0);
+        cfg.addDefault("alerts.discord-webhook-url", "");
+        cfg.addDefault("alerts.emergency-save-discord-webhook-url", "");
+        cfg.addDefault("alerts.grief-warning-discord-alerts", true);
+        cfg.addDefault("alerts.grief-warning-discord-webhook-url", "");
+        cfg.addDefault("alerts.grief-warning-max-playtime-minutes", 30);
+
+        // 2. Server Display (A-Z)
+        cfg.addDefault("display.tab-ping-indicator", true);
+
+        // 2. Gameplay & QoL (A-Z)
+        cfg.addDefault("gameplay.anvil-color-codes", true);
+        cfg.addDefault("gameplay.armor-stand-arms", true);
+        cfg.addDefault("gameplay.bed-click-resets-phantoms", false);
+        cfg.addDefault("gameplay.colored-signs", true);
+        cfg.addDefault("gameplay.death-coords-message", true);
+        cfg.addDefault("gameplay.disable-bed-explosion", false);
+        cfg.addDefault("gameplay.disable-creeper-grief", false);
+        cfg.addDefault("gameplay.disable-crop-trampling", false);
+        cfg.addDefault("gameplay.disable-enderman-grief", false);
+        cfg.addDefault("gameplay.disable-explosion-block-damage", false);
+        cfg.addDefault("gameplay.disable-ghast-grief", false);
+        cfg.addDefault("gameplay.disable-phantoms", false);
+        cfg.addDefault("gameplay.double-door-sync", true);
+        cfg.addDefault("gameplay.ender-pearl-damage", true);
+        cfg.addDefault("gameplay.fast-villager-restock", false);
+        cfg.addDefault("gameplay.invisible-item-frames", false);
+        cfg.addDefault("gameplay.player-head-drops", true);
+        cfg.addDefault("gameplay.remove-anvil-repair-cap", true);
+        cfg.addDefault("gameplay.silk-touch-spawners", false);
+
+        // 2. Lag Guard (A-Z)
+        cfg.addDefault("lag-guard.enabled", true);
+        cfg.addDefault("lag-guard.hopper-throttle", true);
+        cfg.addDefault("lag-guard.max-mobs-per-chunk", 32);
+        cfg.addDefault("lag-guard.mob-cap-cleanup", true);
+        cfg.addDefault("lag-guard.mspt-threshold", 45.0);
+        cfg.addDefault("lag-guard.redstone-throttle", true);
+
+        // 3. Logging (A-Z)
+        cfg.addDefault("logging.audit-enabled", true);
+        cfg.addDefault("logging.chat-log", true);
+        cfg.addDefault("logging.command-log", true);
+        cfg.addDefault("logging.player-logs", true);
+        cfg.addDefault("logging.retention-days", 14);
+
+        // 4. Network (A-Z)
+        cfg.addDefault("network.auto-upnp", false);
+
+
+
+        // 5. Performance (A-Z)
+        cfg.addDefault("performance.adaptive-distance.enabled", true);
+        cfg.addDefault("performance.adaptive-distance.max-simulation-distance", 10);
+        cfg.addDefault("performance.adaptive-distance.max-view-distance", 12);
+        cfg.addDefault("performance.adaptive-distance.min-simulation-distance", 4);
+        cfg.addDefault("performance.adaptive-distance.min-view-distance", 6);
+        cfg.addDefault("performance.async-entity-tracking", true);
+        cfg.addDefault("performance.async-mob-spawning", true);
+        cfg.addDefault("performance.async-pathfinding", true);
+        cfg.addDefault("performance.async-player-save", true);
+        cfg.addDefault("performance.auto-restart-hours", 0);
+        cfg.addDefault("performance.biome-light-cache", true);
+        cfg.addDefault("performance.chunk-threads", 0);
+        cfg.addDefault("performance.dab-enabled", true);
+        cfg.addDefault("performance.dense-mob-ai-cap-per-chunk", 16);
+        cfg.addDefault("performance.entity-activation-range", 48.0);
+        cfg.addDefault("performance.entity-ai-optimizer", true);
+        cfg.addDefault("performance.fast-block-entity-isremoved", true);
+        cfg.addDefault("performance.fast-distance-fma", true);
+        cfg.addDefault("performance.fast-math-trig", true);
+        cfg.addDefault("performance.fast-random", true);
+        cfg.addDefault("performance.goal-selector-throttling", true);
+        cfg.addDefault("performance.optimize-path-follow", true);
+        cfg.addDefault("performance.pathfinding-threads", 0);
+        cfg.addDefault("performance.sensor-throttling", true);
+        cfg.addDefault("performance.simd-map-rendering", true);
+        cfg.addDefault("performance.skip-empty-event-checks", true);
+        cfg.addDefault("performance.skip-unloaded-chunk-edge-checks", true);
+        cfg.addDefault("performance.stationary-entity-skip", true);
+        cfg.addDefault("performance.stuck-mob-ai-backoff", true);
+        cfg.addDefault("performance.tps-drop-monitor", true);
+        cfg.addDefault("performance.villager-activation-range", 24.0);
+        cfg.addDefault("performance.villager-box-ai-pause", true);
+        cfg.addDefault("performance.villager-poi-cooldown", true);
+        cfg.addDefault("performance.watchdog-enabled", true);
+        cfg.addDefault("performance.watchdog-stall-ms", 5000L);
+        cfg.addDefault("performance.worker-threads", 0);
+        cfg.addDefault("performance.world-save-smoothing", true);
+
+        // 6. Security (A-Z)
+        cfg.addDefault("security.cmd-whitelist-enabled", true);
+        cfg.addDefault("security.connection-throttle-per-ip", false);
+        cfg.addDefault("security.max-connections-per-ip-per-sec", 1);
+        cfg.addDefault("security.restrict-seed-command", true);
+
+        // 7. World Rules (A-Z)
+        cfg.addDefault("world-rules", Map.of());
+
+        // 7. Experimental / Plugin-Risk (must stay at bottom, false by default, A-Z)
+        cfg.addDefault("experimental-unsafe.optimize-non-flush-packet-sending", false);
+        cfg.addDefault("experimental-unsafe.parallel-world-ticking", false);
+        cfg.addDefault("experimental-unsafe.unsafe-worldgen-rng", false);
+
+        cfg.options().copyDefaults(true);
+        applyComments(cfg);
+
+        IkarisLeafBridge.syncToLeafConfigs();
+        try {
+            cfg.save(file);
+        } catch (IOException ignored) {}
+        writeFeaturesGuide(dir);
+
+        // Load Alerts
+        altAccountDiscordAlerts = cfg.getBoolean("alerts.alt-account-discord-alerts", true);
+        altAccountDiscordWebhookUrl = cfg.getString("alerts.alt-account-discord-webhook-url", "").trim();
+        anticheatDiscordAlerts = cfg.getBoolean("alerts.anticheat-discord-alerts", true);
+        anticheatDiscordWebhookUrl = cfg.getString("alerts.anticheat-discord-webhook-url", "").trim();
+        anticheatMinVl = Math.max(1, cfg.getInt("alerts.anticheat-min-vl", 5));
+        discordWebhookEnabled = cfg.getBoolean("alerts.discord-webhook-enabled", false);
+        discordWebhookTpsAlerts = cfg.getBoolean("alerts.discord-webhook-tps-alerts", false);
+        discordWebhookTpsThreshold = Math.max(5.0, Math.min(19.9, cfg.getDouble("alerts.discord-webhook-tps-threshold", 18.0)));
+        discordWebhookUrl = cfg.getString("alerts.discord-webhook-url", "");
+
+        // Load Gameplay
+        anvilColorCodes = cfg.getBoolean("gameplay.anvil-color-codes", true);
+        armorStandArms = cfg.getBoolean("gameplay.armor-stand-arms", true);
+        bedClickResetsPhantoms = cfg.getBoolean("gameplay.bed-click-resets-phantoms", false);
+        coloredSigns = cfg.getBoolean("gameplay.colored-signs", true);
+        deathCoordsMessage = cfg.getBoolean("gameplay.death-coords-message", true);
+        disableBedExplosion = cfg.getBoolean("gameplay.disable-bed-explosion", false);
+        disableCreeperGrief = cfg.getBoolean("gameplay.disable-creeper-grief", false);
+        disableCropTrampling = cfg.getBoolean("gameplay.disable-crop-trampling", false);
+        disableEndermanGrief = cfg.getBoolean("gameplay.disable-enderman-grief", false);
+        disableExplosionBlockDamage = cfg.getBoolean("gameplay.disable-explosion-block-damage", false);
+        disableGhastGrief = cfg.getBoolean("gameplay.disable-ghast-grief", false);
+        disablePhantoms = cfg.getBoolean("gameplay.disable-phantoms", false);
+        doubleDoorSync = cfg.getBoolean("gameplay.double-door-sync", true);
+        enderPearlDamage = cfg.getBoolean("gameplay.ender-pearl-damage", true);
+        fastVillagerRestock = cfg.getBoolean("gameplay.fast-villager-restock", false);
+        invisibleItemFrames = cfg.getBoolean("gameplay.invisible-item-frames", false);
+        playerHeadDrops = cfg.getBoolean("gameplay.player-head-drops", true);
+        removeAnvilRepairCap = cfg.getBoolean("gameplay.remove-anvil-repair-cap", true);
+        silkTouchSpawners = cfg.getBoolean("gameplay.silk-touch-spawners", false);
+        tabPingIndicator = cfg.getBoolean("display.tab-ping-indicator", true);
+
+        // Load Lag Guard
+        lagGuardEnabled = cfg.getBoolean("lag-guard.enabled", true);
+        lagGuardHopperThrottle = cfg.getBoolean("lag-guard.hopper-throttle", true);
+        maxMobsPerChunk = Math.max(8, cfg.getInt("lag-guard.max-mobs-per-chunk", 32));
+        lagGuardMobCapCleanup = cfg.getBoolean("lag-guard.mob-cap-cleanup", true);
+        lagGuardMsptThreshold = Math.max(25.0, cfg.getDouble("lag-guard.mspt-threshold", 45.0));
+        lagGuardRedstoneThrottle = cfg.getBoolean("lag-guard.redstone-throttle", true);
+
+        // Load Logging
+        auditEnabled = cfg.getBoolean("logging.audit-enabled", true);
+        auditChatLog = cfg.getBoolean("logging.chat-log", true);
+        auditCommandLog = cfg.getBoolean("logging.command-log", true);
+        auditPlayerLogs = cfg.getBoolean("logging.player-logs", true);
+        logRetentionDays = Math.max(0, cfg.getInt("logging.retention-days", 14));
+
+        // Load Network
+        autoUpnp = cfg.getBoolean("network.auto-upnp", false);
+        lastLoadedConfig = cfg;
+
+        // Load Performance
+        adaptiveDistanceEnabled = cfg.getBoolean("performance.adaptive-distance.enabled", true);
+        minSimulationDistance = Math.max(2, cfg.getInt("performance.adaptive-distance.min-simulation-distance", 4));
+        maxSimulationDistance = Math.max(minSimulationDistance, cfg.getInt("performance.adaptive-distance.max-simulation-distance", 10));
+        minViewDistance = Math.max(4, cfg.getInt("performance.adaptive-distance.min-view-distance", 6));
+        maxViewDistance = Math.max(minViewDistance, cfg.getInt("performance.adaptive-distance.max-view-distance", 12));
+        asyncEntityTracking = cfg.getBoolean("performance.async-entity-tracking", true);
+        asyncMobSpawning = cfg.getBoolean("performance.async-mob-spawning", true);
+        asyncPathfinding = cfg.getBoolean("performance.async-pathfinding", true);
+        asyncPlayerSave = cfg.getBoolean("performance.async-player-save", true);
+        autoRestartHours = Math.max(0, Math.min(168, cfg.getInt("performance.auto-restart-hours", 0)));
+        biomeLightCache = cfg.getBoolean("performance.biome-light-cache", true);
+        chunkThreads = Math.max(0, cfg.getInt("performance.chunk-threads", 0));
+        dabEnabled = cfg.getBoolean("performance.dab-enabled", true);
+        emergencySaveStallMs = Math.max(0L, cfg.getLong("performance.emergency-save-stall-ms", 25000L));
+        denseMobAiCapPerChunk = Math.max(4, cfg.getInt("performance.dense-mob-ai-cap-per-chunk", 16));
+        entityActivationRange = Math.max(16.0, cfg.getDouble("performance.entity-activation-range", 48.0));
+        entityAiOptimizer = cfg.getBoolean("performance.entity-ai-optimizer", true);
+        fastBlockEntityIsRemoved = cfg.getBoolean("performance.fast-block-entity-isremoved", true);
+        fastDistanceFma = cfg.getBoolean("performance.fast-distance-fma", true);
+        fastMathTrig = cfg.getBoolean("performance.fast-math-trig", true);
+        fastRandom = cfg.getBoolean("performance.fast-random", true);
+        goalSelectorThrottling = cfg.getBoolean("performance.goal-selector-throttling", true);
+        optimizePathFollow = cfg.getBoolean("performance.optimize-path-follow", true);
+        pathfindingThreads = Math.max(0, cfg.getInt("performance.pathfinding-threads", 0));
+        sensorThrottling = cfg.getBoolean("performance.sensor-throttling", true);
+        simdMapRendering = cfg.getBoolean("performance.simd-map-rendering", true);
+        System.setProperty("ikaris.simdMapRendering", Boolean.toString(simdMapRendering));
+        skipEmptyEventChecks = cfg.getBoolean("performance.skip-empty-event-checks", true);
+        skipUnloadedChunkEdgeChecks = cfg.getBoolean("performance.skip-unloaded-chunk-edge-checks", true);
+        stationaryEntitySkip = cfg.getBoolean("performance.stationary-entity-skip", true);
+        stuckMobAiBackoff = cfg.getBoolean("performance.stuck-mob-ai-backoff", true);
+        tpsDropMonitor = cfg.getBoolean("performance.tps-drop-monitor", true);
+        villagerActivationRange = Math.max(8.0, cfg.getDouble("performance.villager-activation-range", 24.0));
+        villagerBoxAiPause = cfg.getBoolean("performance.villager-box-ai-pause", true);
+        villagerPoiCooldown = cfg.getBoolean("performance.villager-poi-cooldown", true);
+        watchdogEnabled = cfg.getBoolean("performance.watchdog-enabled", true);
+        watchdogStallMs = Math.max(2000L, cfg.getLong("performance.watchdog-stall-ms", 5000L));
+        workerThreads = Math.max(0, cfg.getInt("performance.worker-threads", 0));
+        worldSaveSmoothing = cfg.getBoolean("performance.world-save-smoothing", true);
+
+        // Load Security
+        connectionThrottlePerIp = cfg.getBoolean("security.connection-throttle-per-ip", false);
+        maxConnectionsPerIpPerSec = Math.max(1, Math.min(5, cfg.getInt("security.max-connections-per-ip-per-sec", 1)));
+        loadPluginShowWhitelist();
+        pluginShowWhitelistEnabled = cfg.getBoolean("security.cmd-whitelist-enabled", true);
+        restrictSeedCommand = cfg.getBoolean("security.restrict-seed-command", true);
+
+        // Load Experimental / Plugin-Risk
+        experimentalOptimizeNonFlushPackets = cfg.getBoolean("experimental-unsafe.optimize-non-flush-packet-sending", false);
+        experimentalParallelWorldTicking = cfg.getBoolean("experimental-unsafe.parallel-world-ticking", false);
+        experimentalUnsafeWorldgenRng = cfg.getBoolean("experimental-unsafe.unsafe-worldgen-rng", false);
+    }
+
+    private static void applyComments(YamlConfiguration cfg) {
+        cfg.setComments("alerts", List.of("", "=== Alerts & Notifications (Discord Webhook) ==="));
+        cfg.setComments("alerts.alt-account-discord-webhook-url", List.of("Optional separate Discord webhook URL for alt/ban-evader alerts (falls back to discord-webhook-url if blank)."));
+        cfg.setComments("alerts.alt-account-discord-alerts", List.of("Alerts Discord when a player joins from the same IP as a banned or anticheat-flagged account."));
+        cfg.setComments("alerts.anticheat-discord-webhook-url", List.of("Optional separate Discord webhook URL for GrimAC/Vulcan alerts (falls back to discord-webhook-url if blank)."));
+        cfg.setComments("alerts.anticheat-discord-alerts", List.of("Automatically tags and sends a Discord alert when GrimAC or Vulcan flags a player (requires discord-webhook-enabled)."));
+        cfg.setComments("alerts.anticheat-min-vl", List.of("Minimum GrimAC/Vulcan violation level before sending a Discord cheater alert."));
+        cfg.setComments("alerts.discord-webhook-enabled", List.of("Opt-in: sends async Discord alerts on TPS drops, Watchdog stalls, and LagGuard triggers."));
+        cfg.setComments("alerts.discord-webhook-tps-alerts", List.of("Enables Discord alerts when TPS drops below discord-webhook-tps-threshold."));
+        cfg.setComments("alerts.discord-webhook-tps-threshold", List.of("TPS threshold below which a Discord TPS-drop alert is sent."));
+        cfg.setComments("alerts.discord-webhook-url", List.of("Discord webhook URL (https://discord.com/api/webhooks/...)."));
+        cfg.setComments("alerts.emergency-save-discord-webhook-url", List.of("Optional separate Discord webhook URL for pre-crash emergency save alerts (falls back to discord-webhook-url if blank)."));
+        cfg.setComments("alerts.grief-warning-discord-webhook-url", List.of("Optional separate Discord webhook URL for new-player grief warnings (falls back to discord-webhook-url if blank)."));
+        cfg.setComments("alerts.grief-warning-discord-alerts", List.of("Alerts Discord with coordinates when a new player places TNT bursts, lava, or spawns a Wither."));
+        cfg.setComments("alerts.grief-warning-max-playtime-minutes", List.of("Playtime threshold (minutes) below which a player is treated as new for grief warnings."));
+
+        cfg.setComments("display", List.of("", "=== Server Display & Messages (Tab Ping, Whitelist, Ban, Start/Stop/Restart) ==="));
+        cfg.setComments("display.tab-ping-indicator", List.of("Shows color-coded ping in the tab list (auto-disables if TAB or another tab-list plugin is installed)."));
+
+        cfg.setComments("gameplay", List.of("", "=== Quality of Life & Mob Rides (Doors, Anvils, Spawners, Rides) ==="));
+        cfg.setComments("gameplay.anvil-color-codes", List.of("Translates & color codes when renaming items in an anvil."));
+        cfg.setComments("gameplay.armor-stand-arms", List.of("Newly placed armor stands spawn with arms enabled."));
+        cfg.setComments("gameplay.bed-click-resets-phantoms", List.of("Right-clicking a bed in the Overworld resets phantom insomnia timer without sleeping."));
+        cfg.setComments("gameplay.colored-signs", List.of("Translates & color codes on signs."));
+        cfg.setComments("gameplay.death-coords-message", List.of("Privately whispers exact X, Y, Z & dimension to players when they die."));
+        cfg.setComments("gameplay.disable-bed-explosion", List.of("Prevents beds from exploding in the Nether and End."));
+        cfg.setComments("gameplay.disable-creeper-grief", List.of("Prevents creeper explosions from breaking blocks."));
+        cfg.setComments("gameplay.disable-crop-trampling", List.of("Prevents players and mobs from trampling farmland."));
+        cfg.setComments("gameplay.disable-enderman-grief", List.of("Prevents endermen from picking up blocks."));
+        cfg.setComments("gameplay.disable-explosion-block-damage", List.of("Prevents all explosions from breaking blocks."));
+        cfg.setComments("gameplay.disable-ghast-grief", List.of("Prevents ghast fireballs from breaking blocks."));
+        cfg.setComments("gameplay.disable-phantoms", List.of("Disables natural phantom spawning."));
+        cfg.setComments("gameplay.double-door-sync", List.of("Opening/closing one wooden door automatically toggles its paired door."));
+        cfg.setComments("gameplay.ender-pearl-damage", List.of("Set to false to disable damage from ender pearls."));
+        cfg.setComments("gameplay.fast-villager-restock", List.of("Resets villager trade uses immediately when interacted with."));
+        cfg.setComments("gameplay.invisible-item-frames", List.of("Shift + Right-Click an item frame with Shears to toggle invisibility."));
+        cfg.setComments("gameplay.player-head-drops", List.of("Drops the victim's player head on PvP kills."));
+        cfg.setComments("gameplay.remove-anvil-repair-cap", List.of("Removes the vanilla 39-level 'Too Expensive!' anvil limit."));
+        cfg.setComments("gameplay.silk-touch-spawners", List.of("Allows mining mob spawners with Silk Touch."));
+
+        cfg.setComments("lag-guard", List.of("", "=== Optimization & Spike Protection (Lag Guard) ==="));
+        cfg.setComments("lag-guard.enabled", List.of("Master toggle for emergency spike protection."));
+        cfg.setComments("lag-guard.hopper-throttle", List.of("Throttles hopper transfers when MSPT exceeds threshold + 10ms."));
+        cfg.setComments("lag-guard.max-mobs-per-chunk", List.of("Max unnamed, non-persistent mobs per chunk before cleanup triggers above threshold."));
+        cfg.setComments("lag-guard.mob-cap-cleanup", List.of("Trims excess unnamed mobs above max-mobs-per-chunk during MSPT spikes."));
+        cfg.setComments("lag-guard.mspt-threshold", List.of("MSPT threshold before Lag Guard protections activate."));
+        cfg.setComments("lag-guard.redstone-throttle", List.of("Cooldowns rapid redstone clocks during MSPT spikes."));
+
+        cfg.setComments("logging", List.of("", "=== Server Logs, Bans, Whitelist & Audit (Start/Stop/Players/Deaths/Kicks) ==="));
+        cfg.setComments("logging.audit-enabled", List.of("Master toggle for Ikaris logs (general, players, deaths, kicks, world_save, crash, tps_drop)."));
+        cfg.setComments("logging.chat-log", List.of("Logs player chat to logs/chat.log."));
+        cfg.setComments("logging.command-log", List.of("Logs player & console commands to logs/commands.log."));
+        cfg.setComments("logging.player-logs", List.of("Writes per-player logs in logs/players/<Player>.log and players/players-names.txt."));
+        cfg.setComments("logging.retention-days", List.of("Auto-deletes archived .log.gz and old player logs older than N days on boot (0 = keep forever)."));
+
+        cfg.setComments("network", List.of("", "=== Networking & Local Hosting ==="));
+        cfg.setComments("network.auto-upnp", List.of("Automatically forwards server-port via UPnP on home routers (skips silently on hosts)."));
+
+        cfg.setComments("performance", List.of("", "=== Optimization (IkarisMC Core, Mob AI & Threading) ==="));
+        cfg.setComments("performance.adaptive-distance", List.of("Dynamically scales view & simulation distance during MSPT spikes."));
+        cfg.setComments("performance.adaptive-distance.enabled", List.of("Enables adaptive view & simulation distance scaling."));
+        cfg.setComments("performance.adaptive-distance.max-simulation-distance", List.of("Maximum simulation distance when TPS is healthy."));
+        cfg.setComments("performance.adaptive-distance.max-view-distance", List.of("Maximum view distance when TPS is healthy."));
+        cfg.setComments("performance.adaptive-distance.min-simulation-distance", List.of("Minimum simulation distance floor during MSPT spikes."));
+        cfg.setComments("performance.adaptive-distance.min-view-distance", List.of("Minimum view distance floor during MSPT spikes."));
+        cfg.setComments("performance.async-entity-tracking", List.of("Parallelizes ChunkMap entity visibility tracking across ikaris-worker-* threads."));
+        cfg.setComments("performance.async-mob-spawning", List.of("Computes mob-cap & spawn-density snapshots off-thread while keeping vanilla farm rates intact."));
+        cfg.setComments("performance.async-pathfinding", List.of("Offloads eligible mob pathfinding calculations to bounded ikaris-path-* workers (CALLER_RUNS fallback)."));
+        cfg.setComments("performance.async-player-save", List.of("Offloads player .dat NBT compression & writes to ikaris-io-* while server is running."));
+        cfg.setComments("performance.auto-restart-hours", List.of("Scheduled auto-restart interval in hours (0 = disabled, max 168 = 7 days) with a 30m BossBar countdown."));
+        cfg.setComments("performance.biome-light-cache", List.of("Caches repeated per-tick biome/light lookups."));
+        cfg.setComments("performance.dab-enabled", List.of("Dynamic Activation of Brain: keeps mobs <24m at 20 TPS AI and scales distant mob AI ticks."));
+        cfg.setComments("performance.emergency-save-stall-ms", List.of("Main-thread stall (ms) before Watchdog triggers an emergency save + Discord alert (0 = disabled)."));
+        cfg.setComments("performance.dense-mob-ai-cap-per-chunk", List.of("Excess mobs above this per-chunk count have AI paused when TPS < 18.5 (zero farm nerfs at 18.5-20.0 TPS)."));
+        cfg.setComments("performance.entity-activation-range", List.of("Distance (blocks) from nearest player before mob AI pauses (scans every 2s, or 1s when MSPT > 38ms)."));
+        cfg.setComments("performance.entity-ai-optimizer", List.of("Enables parallel mob AI pausing for distant, dense, boxed, or stuck mobs."));
+        cfg.setComments("performance.fast-block-entity-isremoved", List.of("Uses direct BlockEntity reference for isRemoved() checks in LevelChunk ticking."));
+        cfg.setComments("performance.fast-distance-fma", List.of("Uses Math.fma & Math.sqrt in Entity distanceTo/distanceToSqr for faster CPU pipelining."));
+        cfg.setComments("performance.fast-math-trig", List.of("Uses a 4096-entry lookup table for Mth.sin/Mth.cos in entity & fluid math."));
+        cfg.setComments("performance.fast-random", List.of("Uses lock-free ThreadLocalRandom for non-seeded visual & AI rolls."));
+        cfg.setComments("performance.goal-selector-throttling", List.of("Reduces idle mob GoalSelector re-evaluation frequency without slowing active goals."));
+        cfg.setComments("performance.optimize-path-follow", List.of("Avoids BlockPos allocations in PathNavigation#followThePath."));
+        cfg.setComments("performance.sensor-throttling", List.of("Spreads Villager & Piglin Brain sensor scans across 4 ticks."));
+        cfg.setComments("performance.simd-map-rendering", List.of("Uses an L1-cache O(1) RGB555 lookup table for fast map color matching."));
+        cfg.setComments("performance.skip-empty-event-checks", List.of("Skips allocating PreCreatureSpawnEvent & VehicleEntityCollisionEvent when no plugin listens."));
+        cfg.setComments("performance.skip-unloaded-chunk-edge-checks", List.of("Skips unloaded-chunk container lookups at chunk borders."));
+        cfg.setComments("performance.stationary-entity-skip", List.of("Checks inside-block/collision scans every 4th tick for motionless entities on ground."));
+        cfg.setComments("performance.stuck-mob-ai-backoff", List.of("Clears stuck pathfinding when an active mob fails to move across 2 scans (zero farm nerfs)."));
+        cfg.setComments("performance.tps-drop-monitor", List.of("Automatically logs top-3 laggiest chunks to logs/tps_drop.log when TPS < 18 or MSPT > 45ms."));
+        cfg.setComments("performance.villager-activation-range", List.of("Distance (blocks) before villager AI pauses."));
+        cfg.setComments("performance.villager-box-ai-pause", List.of("Pauses pathfinding AI for villagers enclosed in 1x1 trading stalls while keeping trading/restocking active."));
+        cfg.setComments("performance.villager-poi-cooldown", List.of("Adds a 3s cooldown after failed villager POI searches in trading halls."));
+        cfg.setComments("performance.watchdog-enabled", List.of("Logs main-thread stack dumps to logs/tps_drop.log & logs/crash.log on server stalls."));
+        cfg.setComments("performance.watchdog-stall-ms", List.of("Main-thread stall duration (ms) before watchdog triggers."));
+        cfg.setComments("performance.chunk-threads", List.of("Chunk worker thread count (0 = auto-detect from CPU cores)."));
+        cfg.setComments("performance.pathfinding-threads", List.of("Async pathfinding thread count (0 = auto-detect from CPU cores; synced to Leaf)."));
+        cfg.setComments("performance.worker-threads", List.of("Worker thread count for Ikaris async pools (0 = auto-detect from CPU cores)."));
+        cfg.setComments("performance.world-save-smoothing", List.of("Pauses background entity/hotspot scans for 1.5s during world saves."));
+
+        cfg.setComments("security", List.of("", "=== Security, Whitelist & Plugin Protection ==="));
+        cfg.setComments("security.connection-throttle-per-ip", List.of("Opt-in for locally hosted servers: rate-limits rapid reconnects & server-list ping floods per IP."));
+        cfg.setComments("security.max-connections-per-ip-per-sec", List.of("Max connections/pings allowed per IP per second (default 1, clamped 1..5)."));
+        cfg.setComments("security.cmd-whitelist-enabled", List.of("Requires BOTH OP and an entry in players/cmd-whitelist.json to see or run /ikaris, /tps, /tpsbar, /threads, /entities, /ram, /uptime, /plugins, /pl, /ver, /version, /about, /timings, /paper, /purpur, /leaf, /spigot, /seed, and namespace prefixes."));
+        cfg.setComments("security.restrict-seed-command", List.of("Blocks /seed and /minecraft:seed for non-admin players."));
+
+        cfg.setComments("world-rules", List.of("", "=== World Rules & Vanilla Mechanics ==="));
+
+        cfg.setComments("experimental-unsafe", List.of(
+                "",
+                "==========================================================",
+                "  WARNING: EXPERIMENTAL / PLUGIN-BREAKING OPTIONS",
+                "  Keep ALL options below FALSE for 100% plugin & farm safety.",
+                "  Enabling these may break ProtocolLib, GrimAC, Vulcan,",
+                "  multi-world plugins, or vanilla worldgen/slime-chunk parity.",
+                "=========================================================="
+        ));
+        cfg.setComments("experimental-unsafe.optimize-non-flush-packet-sending", List.of("Keep false: required for ProtocolLib, GrimAC, and Vulcan packet hooks to work normally."));
+        cfg.setComments("experimental-unsafe.parallel-world-ticking", List.of("Keep false: all worlds tick on the main thread (true may break multi-world/economy/anti-cheat plugins)."));
+        cfg.setComments("experimental-unsafe.unsafe-worldgen-rng", List.of("Keep false: leaves worldgen & slime-chunk RNG vanilla so existing seeds/farms never shift."));
+    }
+
+    // Alerts Getters (A-Z)
+    public static boolean altAccountDiscordAlerts() { return altAccountDiscordAlerts; }
+    public static String altAccountDiscordWebhookUrl() { return altAccountDiscordWebhookUrl; }
+    public static boolean anticheatDiscordAlerts() { return anticheatDiscordAlerts; }
+    public static String anticheatDiscordWebhookUrl() { return anticheatDiscordWebhookUrl; }
+    public static int anticheatMinVl() { return anticheatMinVl; }
+    public static boolean discordWebhookEnabled() { return discordWebhookEnabled; }
+    public static boolean discordWebhookTpsAlerts() { return discordWebhookTpsAlerts; }
+    public static double discordWebhookTpsThreshold() { return discordWebhookTpsThreshold; }
+    public static String discordWebhookUrl() { return discordWebhookUrl; }
+    public static String emergencySaveDiscordWebhookUrl() { return emergencySaveDiscordWebhookUrl; }
+    public static boolean griefWarningDiscordAlerts() { return griefWarningDiscordAlerts; }
+    public static String griefWarningDiscordWebhookUrl() { return griefWarningDiscordWebhookUrl; }
+    public static int griefWarningMaxPlaytimeMinutes() { return griefWarningMaxPlaytimeMinutes; }
+
+    // Gameplay Getters (A-Z)
+    public static boolean anvilColorCodes() { return anvilColorCodes; }
+    public static boolean armorStandArms() { return armorStandArms; }
+    public static boolean bedClickResetsPhantoms() { return bedClickResetsPhantoms; }
+    public static boolean coloredSigns() { return coloredSigns; }
+    public static boolean deathCoordsMessage() { return deathCoordsMessage; }
+    public static boolean disableBedExplosion() { return disableBedExplosion; }
+    public static boolean disableCreeperGrief() { return disableCreeperGrief; }
+    public static boolean disableCropTrampling() { return disableCropTrampling; }
+    public static boolean disableEndermanGrief() { return disableEndermanGrief; }
+    public static boolean disableExplosionBlockDamage() { return disableExplosionBlockDamage; }
+    public static boolean disableGhastGrief() { return disableGhastGrief; }
+    public static boolean disablePhantoms() { return disablePhantoms; }
+    public static boolean doubleDoorSync() { return doubleDoorSync; }
+    public static boolean enderPearlDamage() { return enderPearlDamage; }
+    public static boolean fastVillagerRestock() { return fastVillagerRestock; }
+    public static boolean invisibleItemFrames() { return invisibleItemFrames; }
+    public static boolean playerHeadDrops() { return playerHeadDrops; }
+    public static boolean removeAnvilRepairCap() { return removeAnvilRepairCap; }
+    public static boolean silkTouchSpawners() { return silkTouchSpawners; }
+    public static boolean tabPingIndicator() { return tabPingIndicator; }
+
+    // Lag Guard Getters (A-Z)
+    public static boolean lagGuardEnabled() { return lagGuardEnabled; }
+    public static boolean lagGuardHopperThrottle() { return lagGuardHopperThrottle; }
+    public static boolean lagGuardMobCapCleanup() { return lagGuardMobCapCleanup; }
+    public static double lagGuardMsptThreshold() { return lagGuardMsptThreshold; }
+    public static boolean lagGuardRedstoneThrottle() { return lagGuardRedstoneThrottle; }
+    public static int maxMobsPerChunk() { return maxMobsPerChunk; }
+
+    // Logging Getters (A-Z)
+    public static boolean auditChatLog() { return auditChatLog; }
+    public static boolean auditCommandLog() { return auditCommandLog; }
+    public static boolean auditEnabled() { return auditEnabled; }
+    public static boolean auditPlayerLogs() { return auditPlayerLogs; }
+    public static int logRetentionDays() { return logRetentionDays; }
+
+    // Network Getters
+    public static boolean autoUpnp() { return autoUpnp; }
+    public static YamlConfiguration rawConfig() { return lastLoadedConfig; }
+
+    // Performance Getters (A-Z)
+    public static boolean adaptiveDistanceEnabled() { return adaptiveDistanceEnabled; }
+    public static boolean asyncEntityTracking() { return asyncEntityTracking; }
+    public static boolean asyncMobSpawning() { return asyncMobSpawning; }
+    public static boolean asyncPathfinding() { return asyncPathfinding; }
+    public static boolean asyncPlayerSave() { return asyncPlayerSave; }
+    public static int autoRestartHours() { return autoRestartHours; }
+    public static boolean biomeLightCache() { return biomeLightCache; }
+    public static boolean dabEnabled() { return dabEnabled; }
+    public static long emergencySaveStallMs() { return emergencySaveStallMs; }
+    public static int denseMobAiCapPerChunk() { return denseMobAiCapPerChunk; }
+    public static double entityActivationRange() { return entityActivationRange; }
+    public static boolean entityAiOptimizer() { return entityAiOptimizer; }
+    public static boolean fastBlockEntityIsRemoved() { return fastBlockEntityIsRemoved; }
+    public static boolean fastDistanceFma() { return fastDistanceFma; }
+    public static boolean fastMathTrig() { return fastMathTrig; }
+    public static boolean fastRandom() { return fastRandom; }
+    public static boolean goalSelectorThrottling() { return goalSelectorThrottling; }
+    public static int maxSimulationDistance() { return maxSimulationDistance; }
+    public static int maxViewDistance() { return maxViewDistance; }
+    public static int minSimulationDistance() { return minSimulationDistance; }
+    public static int minViewDistance() { return minViewDistance; }
+    public static boolean optimizePathFollow() { return optimizePathFollow; }
+    public static boolean sensorThrottling() { return sensorThrottling; }
+    public static boolean simdMapRendering() { return simdMapRendering; }
+    public static boolean skipEmptyEventChecks() { return skipEmptyEventChecks; }
+    public static boolean skipUnloadedChunkEdgeChecks() { return skipUnloadedChunkEdgeChecks; }
+    public static boolean stationaryEntitySkip() { return stationaryEntitySkip; }
+    public static boolean stuckMobAiBackoff() { return stuckMobAiBackoff; }
+    public static boolean tpsDropMonitor() { return tpsDropMonitor; }
+    public static double villagerActivationRange() { return villagerActivationRange; }
+    public static boolean villagerBoxAiPause() { return villagerBoxAiPause; }
+    public static boolean villagerPoiCooldown() { return villagerPoiCooldown; }
+    public static boolean watchdogEnabled() { return watchdogEnabled; }
+    public static long watchdogStallMs() { return watchdogStallMs; }
+    public static int chunkThreads() { return chunkThreads; }
+    public static int pathfindingThreads() { return pathfindingThreads; }
+    public static int workerThreads() { return workerThreads; }
+    public static boolean worldSaveSmoothing() { return worldSaveSmoothing; }
+
+    // Security Getters (A-Z)
+    public static boolean connectionThrottlePerIp() { return connectionThrottlePerIp; }
+    public static boolean isPluginShowWhitelisted(String name, String uuid) {
+        if (name != null && pluginShowWhitelist.contains(name.toLowerCase(Locale.ROOT))) return true;
+        return uuid != null && pluginShowWhitelist.contains(uuid.toLowerCase(Locale.ROOT));
+    }
+    public static int maxConnectionsPerIpPerSec() { return maxConnectionsPerIpPerSec; }
+    public static boolean pluginShowWhitelistEnabled() { return pluginShowWhitelistEnabled; }
+    public static boolean restrictSeedCommand() { return restrictSeedCommand; }
+
+    // Experimental Getters (A-Z)
+    public static boolean experimentalOptimizeNonFlushPackets() { return experimentalOptimizeNonFlushPackets; }
+    public static boolean experimentalParallelWorldTicking() { return experimentalParallelWorldTicking; }
+    public static boolean experimentalUnsafeWorldgenRng() { return experimentalUnsafeWorldgenRng; }
+
+
+    public static synchronized void loadPluginShowWhitelist() {
+        try {
+            Files.createDirectories(PLUGIN_WHITELIST_FILE.getParent());
+            if (!Files.exists(PLUGIN_WHITELIST_FILE)) {
+                Files.writeString(PLUGIN_WHITELIST_FILE, "[]\n", StandardCharsets.UTF_8);
+                pluginShowWhitelist = Set.of();
+                return;
+            }
+            String raw = Files.readString(PLUGIN_WHITELIST_FILE, StandardCharsets.UTF_8).trim();
+            Set<String> wl = new LinkedHashSet<>();
+            if (raw.startsWith("[") && raw.endsWith("]")) {
+                String inner = raw.substring(1, raw.length() - 1).trim();
+                if (!inner.isEmpty()) {
+                    for (String part : inner.split(",")) {
+                        String clean = part.trim();
+                        if (clean.startsWith("\"") && clean.endsWith("\"") && clean.length() >= 2) {
+                            clean = clean.substring(1, clean.length() - 1).trim();
+                        }
+                        if (!clean.isEmpty()) wl.add(clean.toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+            pluginShowWhitelist = Set.copyOf(wl);
+        } catch (IOException ignored) {}
+    }
+
+    public static synchronized boolean addPluginShowWhitelist(String entry) {
+        if (entry == null || entry.isBlank()) return false;
+        String clean = entry.trim().toLowerCase(Locale.ROOT);
+        if (pluginShowWhitelist.contains(clean)) return false;
+        Set<String> next = new LinkedHashSet<>(pluginShowWhitelist);
+        next.add(clean);
+        writePluginShowWhitelist(next);
+        return true;
+    }
+
+    public static synchronized boolean removePluginShowWhitelist(String entry) {
+        if (entry == null || entry.isBlank()) return false;
+        String clean = entry.trim().toLowerCase(Locale.ROOT);
+        if (!pluginShowWhitelist.contains(clean)) return false;
+        Set<String> next = new LinkedHashSet<>(pluginShowWhitelist);
+        next.remove(clean);
+        writePluginShowWhitelist(next);
+        return true;
+    }
+
+    public static List<String> listPluginShowWhitelist() {
+        List<String> out = new ArrayList<>(pluginShowWhitelist);
+        Collections.sort(out);
+        return out;
+    }
+
+    private static void writePluginShowWhitelist(Set<String> entries) {
+        try {
+            Files.createDirectories(PLUGIN_WHITELIST_FILE.getParent());
+            List<String> sorted = new ArrayList<>(entries);
+            Collections.sort(sorted);
+            StringBuilder sb = new StringBuilder("[\n");
+            for (int i = 0; i < sorted.size(); i++) {
+                sb.append("  \"").append(sorted.get(i).replace("\"", "")).append("\"");
+                if (i + 1 < sorted.size()) sb.append(",");
+                sb.append("\n");
+            }
+            sb.append("]\n");
+            Files.writeString(PLUGIN_WHITELIST_FILE, sb.toString(), StandardCharsets.UTF_8);
+            pluginShowWhitelist = Set.copyOf(entries);
+        } catch (IOException ignored) {}
+    }
+
+
+    private static void writeFeaturesGuide(File dir) {
+        try (InputStream in = IkarisConfig.class.getResourceAsStream("/IkarisMC-Features.md")) {
+            if (in != null) {
+                Files.copy(in, dir.toPath().resolve("IkarisMC-Features.md"), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException ignored) {}
+    }
+}

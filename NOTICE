@@ -1,0 +1,28 @@
+IkarisMC 1.0.0
+Copyright (C) 2026 IgrisGaming (https://github.com/IgrisYT1/IkarisMC)
+
+This project is licensed under the GNU General Public License v3.0 (see LICENSE).
+
+Upstream & Third-Party Attributions
+-----------------------------------
+IkarisMC builds on and integrates with open-source Minecraft server software,
+including:
+- Leaf (https://github.com/Winds-Studio/Leaf) - GPL-3.0 / MIT
+- Paper (https://github.com/PaperMC/Paper) - GPL-3.0 / MIT
+- Gale (https://github.com/Dreeam-qwq/Gale) - GPL-3.0
+- Purpur (https://github.com/PurpurMC/Purpur) - MIT
+- Pufferfish (https://github.com/pufferfish-gg/Pufferfish) - GPL-3.0
+- Lithium (https://github.com/CaffeineMC/lithium) - LGPL-3.0
+
+Optional Runtime Integrations
+-----------------------------
+- Playit.gg plugin downloader (/ikaris playit) fetches the official release from
+  https://github.com/playit-cloud/playit-minecraft-plugin when invoked by an admin.
+- GrimAC and Vulcan anticheat hooks are reflection/event-based with zero bundled
+  third-party binaries.
+
+Minecraft Trademark & Non-Affiliation Notice
+--------------------------------------------
+"Minecraft" is a trademark of Mojang AB / Microsoft Corporation.
+IkarisMC is an independent community project and is NOT an official Minecraft
+product, nor is it approved by or associated with Mojang AB or Microsoft.
