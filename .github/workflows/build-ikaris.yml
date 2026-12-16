@@ -100,18 +100,18 @@ jobs:
 
           for ds in find_files("DedicatedServer.java"):
               t = ds.read_text(encoding="utf-8")
-              if "onServerStarted" not in t:
+              if "IkarisServerHooks.onServerStarted" not in t:
                   t = re.sub(r'((?:public|protected)\s+boolean\s+initServer\s*\([^)]*\)[^{]*\{)', r'\1\n        com.ikaris.core.IkarisBrand.verifyIntegrity();', t, count=1)
               ds.write_text(t, encoding="utf-8")
               print("Patched DedicatedServer.java")
 
           for ms in find_files("MinecraftServer.java"):
               t = ms.read_text(encoding="utf-8")
-              if "onServerTick" not in t:
+              if "IkarisServerHooks.onServerTick" not in t:
                   t = re.sub(r'((?:public|protected)\s+void\s+tickServer\s*\([^)]*\)\s*\{)', r'\1\n        com.ikaris.core.IkarisServerHooks.onServerTick();', t, count=1)
-              if "onServerStarted" not in t:
+              if "IkarisServerHooks.onServerStarted" not in t:
                   t = re.sub(r'(this\.server\.getPluginManager\(\)\.callEvent\(new\s+org\.bukkit\.event\.server\.ServerLoadEvent)', r'com.ikaris.core.IkarisServerHooks.onServerStarted();\n        \1', t, count=1)
-              if "onServerShutdown" not in t:
+              if "IkarisServerHooks.onServerShutdown" not in t:
                   t = re.sub(r'((?:public|protected)\s+void\s+stopServer\s*\([^)]*\)\s*\{)', r'\1\n        com.ikaris.core.IkarisServerHooks.onServerShutdown();', t, count=1)
               t = re.sub(r'(public\s+String\s+getServerModName\s*\(\s*\)\s*\{[^}]*return\s+)"[^"]+";', r'\1"IkarisMC";', t, count=1)
               ms.write_text(t, encoding="utf-8")
