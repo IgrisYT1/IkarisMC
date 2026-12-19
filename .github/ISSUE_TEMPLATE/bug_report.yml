@@ -7,7 +7,7 @@ body:
     id: version
     attributes:
       label: IkarisMC & Java Version
-      placeholder: "e.g. IkarisMC 1.0.0, Java 25"
+      placeholder: "e.g. IkarisMC 1.1.0, Java 25"
     validations:
       required: true
   - type: textarea

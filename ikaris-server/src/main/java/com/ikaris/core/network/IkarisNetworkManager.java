@@ -134,7 +134,7 @@ public final class IkarisNetworkManager implements Listener {
                         .build();
                 HttpRequest req = HttpRequest.newBuilder(URI.create(PLAYIT_URL))
                         .timeout(Duration.ofSeconds(30))
-                        .header("User-Agent", "IkarisMC/1.0.0")
+                        .header("User-Agent", "IkarisMC/1.1.0")
                         .GET()
                         .build();
                 HttpResponse<Path> resp = client.send(req, HttpResponse.BodyHandlers.ofFile(tmp));

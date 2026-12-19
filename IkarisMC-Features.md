@@ -1,4 +1,4 @@
-# IkarisMC 1.0.0 — Complete Feature & Config Reference
+# IkarisMC 1.1.0 — Complete Feature & Config Reference
 
 **Base:** Leaf `ver/26.3` (Minecraft `26.3`, Java 25, Paperweight)
 
@@ -122,7 +122,7 @@
 
 * **`performance.async-mob-spawning`** *(default: `true`)* — Computes mob-cap & spawn-density snapshots off-thread while keeping vanilla farm rates intact.
 
-* **`performance.async-pathfinding`** *(default: `true`)* — Offloads eligible mob pathfinding calculations to bounded `ikaris-path-*` workers (`CALLER_RUNS` fallback).
+* **`performance.async-pathfinding`** *(default: `true`)* — Offloads eligible mob pathfinding calculations to bounded `ikaris-path-*` workers (bounded queue; rejected work is not run on the tick thread).
 
 * **`performance.async-player-save`** *(default: `true`)* — Offloads player `.dat` NBT compression & writes to `ikaris-io-*` virtual threads while the server is running.
 
@@ -130,7 +130,7 @@
 
 * **`performance.biome-light-cache`** *(default: `true`)* — Caches repeated per-tick biome and light lookups.
 
-* **`performance.chunk-threads`** *(default: `0`)* — Chunk worker thread count (`0` = auto-detect from CPU cores).
+* **`performance.chunk-threads`** *(default: `0`)* — Chunk worker thread count (`0` = conservative CPU-aware automatic sizing).
 
 * **`performance.dab-enabled`** *(default: `true`)* — Dynamic Activation of Brain: keeps mobs `<24m` at 20 TPS AI and scales distant mob AI ticks.
 
@@ -226,7 +226,7 @@
 
 ## 12. Core Systems, GUI & Developer API
 
-* **Leaf `ver/26.3` Base:** Includes Paper, Gale, Purpur, and Lithium (Sleeping Block Entities, Async Pathfinding with `CALLER_RUNS`, Async Mob Spawning, Async Entity Tracking, Async PlayerData Save, DAB).
+* **Leaf `ver/26.3` Base:** Includes Paper, Gale, Purpur, and Lithium (Sleeping Block Entities, Async Pathfinding with bounded queue rejection, Async Mob Spawning, Async Entity Tracking, Async PlayerData Save, DAB).
 
 * **IkarisLeafBridge:** Automatically imports defaults from all upstream server `.yml` files into clean IkarisMC sections (`display`, `gameplay`, `performance`, `world-rules`) without exposing `bukkit`/`spigot`/`purpur`/`paper` headings, and syncs edits back.
 

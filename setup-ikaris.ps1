@@ -68,13 +68,13 @@ try {
 
     $srcRoots = @("leaf-server/src/main/java", "paper-server/src/main/java", "leaf-server/src/minecraft/java") | Where-Object { Test-Path $_ }
 
-    # Enable Leaf's plugin-safe AsyncPathfinding with CALLER_RUNS by default
+    # Enable Leaf async pathfinding without forcing CALLER_RUNS. Under saturation,
+    # caller-runs can execute expensive pathfinding on the server tick thread.
     Get-ChildItem -Path $srcRoots -Recurse -Filter "AsyncPathfinding.java" | ForEach-Object {
         $ap = [System.IO.File]::ReadAllText($_.FullName)
         $ap = $ap -replace 'public static boolean enabled = false;', 'public static boolean enabled = true;'
-        $ap = $ap -replace 'PathfindTaskRejectPolicy\.FLUSH_ALL', 'PathfindTaskRejectPolicy.CALLER_RUNS'
         [System.IO.File]::WriteAllText($_.FullName, $ap, $utf8NoBom)
-        Write-Host "  -> Enabled AsyncPathfinding (CALLER_RUNS) by default."
+        Write-Host "  -> Enabled AsyncPathfinding with upstream queue-rejection behavior preserved."
     }
 
     # CraftServer.java: brand + register IkarisServerHooks
@@ -202,13 +202,13 @@ try {
     if (-not $apiJar) {
         throw "No publishable Leaf API JAR was produced in $apiLibDir."
     }
-    Copy-Item -Force $apiJar.FullName "../dist/ikaris-api-1.0.0.jar"
+    Copy-Item -Force $apiJar.FullName "../dist/ikaris-api-1.1.0.jar"
 
     $serverOutput = Join-Path $Root "dist/ikaris-server.jar"
-    $apiOutput = Join-Path $Root "dist/ikaris-api-1.0.0.jar"
+    $apiOutput = Join-Path $Root "dist/ikaris-api-1.1.0.jar"
     if (-not (Test-Path $serverOutput) -or (Get-Item $serverOutput).Length -le 0) { throw "Server JAR output is missing or empty." }
     if (-not (Test-Path $apiOutput) -or (Get-Item $apiOutput).Length -le 0) { throw "API JAR output is missing or empty." }
-    Write-Host "Done! Built ..\dist\ikaris-server.jar and ..\dist\ikaris-api-1.0.0.jar (Leaf 26.3 + IkarisMC)" -ForegroundColor Green
+    Write-Host "Done! Built ..\dist\ikaris-server.jar and ..\dist\ikaris-api-1.1.0.jar (Leaf 26.3 + IkarisMC)" -ForegroundColor Green
 } finally {
     Pop-Location
 }

@@ -444,7 +444,7 @@ public final class IkarisConfig {
         cfg.setComments("performance.adaptive-distance.min-view-distance", List.of("Minimum view distance floor during MSPT spikes."));
         cfg.setComments("performance.async-entity-tracking", List.of("Parallelizes ChunkMap entity visibility tracking across ikaris-worker-* threads."));
         cfg.setComments("performance.async-mob-spawning", List.of("Computes mob-cap & spawn-density snapshots off-thread while keeping vanilla farm rates intact."));
-        cfg.setComments("performance.async-pathfinding", List.of("Offloads eligible mob pathfinding calculations to bounded ikaris-path-* workers (CALLER_RUNS fallback)."));
+        cfg.setComments("performance.async-pathfinding", List.of("Offloads eligible mob pathfinding calculations to bounded ikaris-path-* workers; queue saturation never runs work on the submitting thread."));
         cfg.setComments("performance.async-player-save", List.of("Offloads player .dat NBT compression & writes to ikaris-io-* while server is running."));
         cfg.setComments("performance.auto-restart-hours", List.of("Scheduled auto-restart interval in hours (0 = disabled, max 168 = 7 days) with a 30m BossBar countdown."));
         cfg.setComments("performance.biome-light-cache", List.of("Caches repeated per-tick biome/light lookups."));
@@ -471,9 +471,9 @@ public final class IkarisConfig {
         cfg.setComments("performance.villager-poi-cooldown", List.of("Adds a 3s cooldown after failed villager POI searches in trading halls."));
         cfg.setComments("performance.watchdog-enabled", List.of("Logs main-thread stack dumps to logs/tps_drop.log & logs/crash.log on server stalls."));
         cfg.setComments("performance.watchdog-stall-ms", List.of("Main-thread stall duration (ms) before watchdog triggers."));
-        cfg.setComments("performance.chunk-threads", List.of("Chunk worker thread count (0 = auto-detect from CPU cores)."));
-        cfg.setComments("performance.pathfinding-threads", List.of("Async pathfinding thread count (0 = auto-detect from CPU cores; synced to Leaf)."));
-        cfg.setComments("performance.worker-threads", List.of("Worker thread count for Ikaris async pools (0 = auto-detect from CPU cores)."));
+        cfg.setComments("performance.chunk-threads", List.of("Chunk worker thread count (0 = conservative CPU-aware automatic sizing)."));
+        cfg.setComments("performance.pathfinding-threads", List.of("Async pathfinding thread count (0 = conservative CPU-aware automatic sizing; synced to Leaf)."));
+        cfg.setComments("performance.worker-threads", List.of("Worker thread count for Ikaris async pools (0 = conservative CPU-aware automatic sizing)."));
         cfg.setComments("performance.world-save-smoothing", List.of("Pauses background entity/hotspot scans for 1.5s during world saves."));
 
         cfg.setComments("security", List.of("", "=== Security, Whitelist & Plugin Protection ==="));

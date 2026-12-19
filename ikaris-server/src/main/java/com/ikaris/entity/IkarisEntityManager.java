@@ -90,7 +90,8 @@ public final class IkarisEntityManager {
             return;
         }
 
-        record WorldBatch(double[] pCoords, Mob[] mobs, double[] mCoords, boolean[] aware, boolean[] villager, boolean[] boxed, boolean[] hasPath) {}
+        record WorldBatch(double[] pCoords, Mob[] mobs, UUID[] mobIds, double[] mCoords,
+                          boolean[] aware, boolean[] villager, boolean[] boxed, boolean[] hasPath) {}
         List<WorldBatch> batches = new ArrayList<>(worlds.size());
 
         boolean boxCheck = IkarisConfig.villagerBoxAiPause();
@@ -113,6 +114,7 @@ public final class IkarisEntityManager {
             if (mobList.isEmpty()) continue;
             int n = mobList.size();
             Mob[] mobs = mobList.toArray(new Mob[0]);
+            UUID[] mobIds = new UUID[n];
             double[] mCoords = new double[n * 3];
             boolean[] aware = new boolean[n];
             boolean[] villager = new boolean[n];
@@ -120,6 +122,9 @@ public final class IkarisEntityManager {
             boolean[] hasPath = new boolean[n];
             for (int i = 0; i < n; i++) {
                 Mob mob = mobs[i];
+                // Capture all Bukkit entity identity on the server thread. Worker
+                // threads below operate only on primitive snapshots and UUIDs.
+                mobIds[i] = mob.getUniqueId();
                 Location ml = mob.getLocation();
                 int idx = i * 3;
                 mCoords[idx] = ml.getX();
@@ -130,7 +135,7 @@ public final class IkarisEntityManager {
                 boxed[i] = boxCheck && villager[i] && isBoxedVillager(ml);
                 hasPath[i] = stuckCheck && aware[i] && !villager[i] && mob.getPathfinder().hasPath();
             }
-            batches.add(new WorldBatch(pCoords, mobs, mCoords, aware, villager, boxed, hasPath));
+            batches.add(new WorldBatch(pCoords, mobs, mobIds, mCoords, aware, villager, boxed, hasPath));
         }
 
         if (batches.isEmpty()) {
@@ -194,7 +199,7 @@ public final class IkarisEntityManager {
                                         long packedPos = (((long) (int) Math.floor(mx)) << 38)
                                                 | (((long) ((int) Math.floor(my) & 0xFFF)) << 26)
                                                 | ((long) ((int) Math.floor(mz) & 0x3FFFFFF));
-                                        UUID id = wb.mobs()[i].getUniqueId();
+                                        UUID id = wb.mobIds()[i];
                                         long[] state = stuckTracker.computeIfAbsent(id, k -> new long[]{packedPos, 0L});
                                         if (state[0] == packedPos) {
                                             state[1]++;
@@ -222,6 +227,10 @@ public final class IkarisEntityManager {
             } finally {
                 SCAN_IN_FLIGHT.set(false);
             }
+        }).whenComplete((ignored, failure) -> {
+            // The task body cannot execute its finally block if the executor rejects
+            // submission, so release the scan gate here as well.
+            if (failure != null) SCAN_IN_FLIGHT.set(false);
         });
     }
 

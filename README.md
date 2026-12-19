@@ -1,8 +1,19 @@
-# IkarisMC 1.0.0
+# IkarisMC 1.1.0
 
 Made By **IgrisGaming**
 
 IkarisMC is a **Leaf `ver/26.3`** (Java 25, Paperweight) Minecraft server fork built for maximum TPS, **aimed at broad Paper/Leaf plugin compatibility** (including commonly used plugins such as EssentialsX, ClearLag, Vulcan, GrimAC, SkinsRestorer, and Chunky; compatibility must be tested per plugin/version), and **zero farm nerfs**.
+
+## IKARISMC 1.1.0 — Balanced Core Improvements
+
+- CPU-aware conservative defaults for worker, chunk, and pathfinding pools.
+- Bounded pathfinding queue with rejection instead of caller-runs fallback.
+- Bounded virtual-thread I/O admission; saturation completes exceptionally instead of pretending skipped work succeeded.
+- Adaptive view/simulation distance uses separate degrade/recovery thresholds and a 30-second healthy window.
+- Entity worker calculations use UUIDs captured on the server thread rather than querying Bukkit entity identity from workers.
+- Build automation and GitHub Actions both preserve Leaf's upstream pathfinding rejection policy.
+
+These changes reduce avoidable contention and main-thread fallback risk. They do not guarantee a particular TPS; validate on representative hardware and workloads.
 
 ## IkarisMC Features
 
@@ -37,7 +48,7 @@ IkarisMC is a **Leaf `ver/26.3`** (Java 25, Paperweight) Minecraft server fork b
 - **Obsidian Dark Desktop GUI & Developer API:** High-contrast dark Swing console with clickable `IgrisGaming` link, tamper-resistant `IkarisBrand`, and `ikaris-api` (`IkarisAPI`, `IkarisTpsDropEvent`, `HotspotSnapshot`).
 
 ## Upstream Base Features (Leaf `ver/26.3`, Paper, Gale, Purpur & Lithium)
-- **Async Multithreading:** Async Pathfinding (`CALLER_RUNS` fallback), Async Mob Spawning, Async Entity Tracking (`ChunkMap`), and Async PlayerData Saving.
+- **Async Multithreading:** Async Pathfinding (bounded queue; no caller-runs fallback), Async Mob Spawning, Async Entity Tracking (`ChunkMap`), and Async PlayerData Saving.
 - **Lithium & Gale Optimizations:** Sleeping Block Entities, DAB (Dynamic Activation of Brain), fast math/SIMD/block-entity checks, and reduced memory/allocation overhead across entity ticking and chunk lookups.
 - **Paper & Purpur Ecosystem:** Full Paper/Purpur API compatibility, region-file & chunk I/O improvements, and upstream `world-rules` / `gameplay` / `display` / `performance` options mirrored into `ikaris/ikaris.yml`.
 - **Plugin-Safe Defaults:** Experimental/unsafe flags (`parallel-world-ticking`, `optimize-non-flush-packet-sending`, `unsafe-worldgen-rng`) stay `false` so anti-cheats, multi-world plugins, and vanilla farms work identically.
@@ -53,11 +64,11 @@ This repository is an **IkarisMC source overlay and build automation project**, 
 The script now fails clearly if either expected JAR is not produced; it will not silently copy an arbitrary or missing JAR.
 Output JARs:
 - `dist/ikaris-server.jar`
-- `dist/ikaris-api-1.0.0.jar`
+- `dist/ikaris-api-1.1.0.jar`
 
 ## GitHub Actions & Releases
-- Every push to `main`/`master` or manual workflow dispatch builds `ikaris-server.jar` and `ikaris-api-1.0.0.jar` as artifacts.
-- Pushing a version tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) automatically publishes both JARs to **GitHub Releases**.
+- Every push to `main`/`master` or manual workflow dispatch builds `ikaris-server.jar` and `ikaris-api-1.1.0.jar` as artifacts.
+- Pushing a version tag (e.g. `git tag v1.1.0 && git push origin v1.1.0`) automatically publishes both JARs to **GitHub Releases**.
 
 ## License & Legal Notice
 - Licensed under the **GNU General Public License v3.0** (`LICENSE`). See `NOTICE` for upstream attributions (**Leaf**, **Paper**, **Gale**, **Purpur**, **Pufferfish**, **Lithium**).

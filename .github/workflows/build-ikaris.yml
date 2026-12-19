@@ -77,9 +77,10 @@ jobs:
           for ap in find_files("AsyncPathfinding.java"):
               t = ap.read_text(encoding="utf-8")
               t = t.replace("public static boolean enabled = false;", "public static boolean enabled = true;")
-              t = t.replace("PathfindTaskRejectPolicy.FLUSH_ALL", "PathfindTaskRejectPolicy.CALLER_RUNS")
+              # Preserve Leaf's bounded rejection policy. CALLER_RUNS can execute
+              # pathfinding on the submitting thread and stall the main tick.
               ap.write_text(t, encoding="utf-8")
-              print("Enabled AsyncPathfinding (CALLER_RUNS) by default.")
+              print("Enabled AsyncPathfinding; preserved upstream queue-rejection behavior.")
 
           for cs in find_files("CraftServer.java"):
               t = cs.read_text(encoding="utf-8")
@@ -171,7 +172,7 @@ jobs:
 
           API_JAR="$(find leaf-api/build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*sources*' ! -name '*javadoc*' -printf '%s %p\n' 2>/dev/null | sort -nr | head -n1 | cut -d' ' -f2- || true)"
           if [[ -n "$API_JAR" && -f "$API_JAR" ]]; then
-            cp "$API_JAR" ../dist/ikaris-api-1.0.0.jar
+            cp "$API_JAR" ../dist/ikaris-api-1.1.0.jar
           else
             echo "ERROR: No publishable leaf-api JAR was produced." >&2
             find leaf-api/build/libs -maxdepth 1 -type f -printf '%p (%s bytes)\n' || true
@@ -179,7 +180,7 @@ jobs:
           fi
 
           test -s ../dist/ikaris-server.jar
-          test -s ../dist/ikaris-api-1.0.0.jar
+          test -s ../dist/ikaris-api-1.1.0.jar
           echo "Build outputs:"
           ls -lh ../dist/
 

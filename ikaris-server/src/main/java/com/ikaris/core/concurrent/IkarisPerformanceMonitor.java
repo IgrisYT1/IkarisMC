@@ -144,6 +144,9 @@ public final class IkarisPerformanceMonitor {
             } finally {
                 SCAN_IN_FLIGHT.set(false);
             }
+        }).whenComplete((ignored, failure) -> {
+            // Also release the gate if the bounded executor rejects this scan.
+            if (failure != null) SCAN_IN_FLIGHT.set(false);
         });
     }
 
