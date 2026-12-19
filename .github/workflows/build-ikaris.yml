@@ -114,7 +114,7 @@ jobs:
                   t = re.sub(r'(this\.server\.getPluginManager\(\)\.callEvent\(new\s+org\.bukkit\.event\.server\.ServerLoadEvent)', r'com.ikaris.core.IkarisServerHooks.onServerStarted();\n        \1', t, count=1)
               if "IkarisServerHooks.onServerShutdown" not in t:
                   t = re.sub(r'((?:public|protected)\s+void\s+stopServer\s*\([^)]*\)[^{]*\{)', r'\1\n        com.ikaris.core.IkarisServerHooks.onServerShutdown();', t, count=1)
-              t = re.sub(r'(public\s+String\s+getServerModName\s*\(\s*\)\s*\{[^}]*return\s+)"[^"]+";', r'\1"IkarisMC";', t, count=1)
+              t = re.sub(r'(public\s+String\s+getServerModName\s*\(\s*\)\s*\{[^}]*return\s+)[^;]+;', r'\1"IkarisMC";', t, count=1)
               ms.write_text(t, encoding="utf-8")
               print("Patched MinecraftServer.java")
 
