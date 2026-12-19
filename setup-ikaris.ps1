@@ -123,7 +123,7 @@ try {
         if ($t -notmatch "IkarisServerHooks\.onServerShutdown") {
             $t = [regex]::Replace($t, '((?:public|protected)\s+void\s+stopServer\s*\([^)]*\)[^{]*\{)', "`$1`n        com.ikaris.core.IkarisServerHooks.onServerShutdown();", 1)
         }
-        $t = [regex]::Replace($t, '(public\s+String\s+getServerModName\s*\(\s*\)\s*\{[^}]*return\s+)"[^"]+";', "`$1`"IkarisMC`";", 1)
+        $t = [regex]::Replace($t, '(public\s+String\s+getServerModName\s*\(\s*\)\s*\{[^}]*return\s+)[^;]+;', "`$1`"IkarisMC`";", 1)
         [System.IO.File]::WriteAllText($_.FullName, $t, $utf8NoBom)
         Write-Host "  -> Patched MinecraftServer.java"
     }
