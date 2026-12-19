@@ -1,26 +1,30 @@
-# IkarisMC 1.1.0
+# IkarisMC 1.1.3
 
 Made By **IgrisGaming**
 
 IkarisMC is a **Leaf `ver/26.3`** (Java 25, Paperweight) Minecraft server fork built for maximum TPS, **aimed at broad Paper/Leaf plugin compatibility** (including commonly used plugins such as EssentialsX, ClearLag, Vulcan, GrimAC, SkinsRestorer, and Chunky; compatibility must be tested per plugin/version), and **zero farm nerfs**.
 
-## IKARISMC 1.1.0 — Balanced Core Improvements
+## IKARISMC 1.1.3 — Adaptive Multithreading Core
 
-- CPU-aware conservative defaults for worker, chunk, and pathfinding pools.
-- Bounded pathfinding queue with rejection instead of caller-runs fallback.
-- Bounded virtual-thread I/O admission; saturation completes exceptionally instead of pretending skipped work succeeded.
-- Adaptive view/simulation distance uses separate degrade/recovery thresholds and a 30-second healthy window.
-- Entity worker calculations use UUIDs captured on the server thread rather than querying Bukkit entity identity from workers.
-- Build automation and GitHub Actions both preserve Leaf's upstream pathfinding rejection policy.
+- Added cgroup-aware CPU detection using Linux cgroup v1/v2 CPU quota and cpuset limits.
+- Reserve CPU capacity for the main server thread and Leaf async pathfinding before sizing IKARISMC compute pools.
+- Worker and chunk executors use bounded queues and explicit task rejection; on a one-thread compute budget, both logical lanes share one executor.
+- IKARISMC pathfinding submissions share the worker budget rather than creating another independent pool; Leaf owns its upstream pathfinding executor.
+- Virtual-thread I/O remains bounded with semaphore admission control.
+- Entity snapshot work is submitted as independent slices without nested worker submission plus blocking joins, avoiding one-thread-pool deadlock.
+- Entity optimizer action queues are bounded; optional optimization work is skipped on overload rather than growing without limit.
+- Leaf configuration is synchronized after IKARISMC config values are loaded, ensuring the configured pathfinding thread budget is applied.
+- Containers limited to 2 vCPUs or fewer automatically disable Leaf async pathfinding so the main tick and IKARISMC compute lanes are not oversubscribed.
+- A hysteretic tick-pressure controller pauses optional entity/hotspot background scans during sustained overload and resumes them only after 30 seconds of healthy MSPT/TPS; it never interrupts gameplay or upstream server tasks.
 
-These changes reduce avoidable contention and main-thread fallback risk. They do not guarantee a particular TPS; validate on representative hardware and workloads.
+These changes improve concurrency safety and resource budgeting; they do not guarantee a particular TPS. Worker/chunk/pathfinding thread-count changes require a restart. Full upstream builds, plugin compatibility tests, and workload benchmarks are still required.
 
 ## IkarisMC Features
 
 ### Performance, AI & Auto-Restart
 - **Zero-Farm-Nerf AI Optimizer:** `entity-activation-range`, `dense-mob-ai-cap-per-chunk`, `villager-box-ai-pause` (pauses pathfinding in 1×1 stalls while keeping trades/restocking active), `stuck-mob-ai-backoff`, and idle `GoalSelector` throttling.
 - **Adaptive View & Simulation Distance:** Dynamically scales view (`6`–`12`) and simulation (`4`–`10`) distance during MSPT spikes and restores them smoothly.
-- **Auto-Scaling Thread Pools:** Configurable `worker-threads`, `chunk-threads`, and `pathfinding-threads` (`0` = auto-scale from CPU cores, or manual override), plus Java 25 virtual threads (`ikaris-io-*`) for non-blocking I/O.
+- **Auto-Scaling Thread Pools:** Configurable `worker-threads`, `chunk-threads`, and `pathfinding-threads` (`0` = cgroup-aware auto sizing), a shared bounded compute budget, and Java 25 virtual threads (`ikaris-io-*`) for bounded blocking I/O.
 - **O(1) Map Rendering:** 32,768-entry `MapPalette` RGB555 lookup table (`simd-map-rendering`), while preserving vanilla's 65,536-entry `Mth` trig accuracy.
 - **Lag Guard & World-Save Smoothing:** Emergency MSPT protection (`mob-cap-cleanup` for excess unnamed mobs above `max-mobs-per-chunk`, plus opt-in `hopper-throttle` & `redstone-throttle` off by default) and 1.5s scan pauses during world saves.
 - **Pre-Crash Emergency Save:** Watchdog monitors main-thread stalls (`watchdog-stall-ms: 5000`); on severe freezes (`emergency-save-stall-ms: 25000`), logs crash diagnostics, sends a Discord alert, and queues `Bukkit.savePlayers()`.
@@ -48,7 +52,7 @@ These changes reduce avoidable contention and main-thread fallback risk. They do
 - **Obsidian Dark Desktop GUI & Developer API:** High-contrast dark Swing console with clickable `IgrisGaming` link, tamper-resistant `IkarisBrand`, and `ikaris-api` (`IkarisAPI`, `IkarisTpsDropEvent`, `HotspotSnapshot`).
 
 ## Upstream Base Features (Leaf `ver/26.3`, Paper, Gale, Purpur & Lithium)
-- **Async Multithreading:** Async Pathfinding (bounded queue; no caller-runs fallback), Async Mob Spawning, Async Entity Tracking (`ChunkMap`), and Async PlayerData Saving.
+- **Async Multithreading:** Leaf-owned async pathfinding, mob spawning, entity tracking (`ChunkMap`) and player-data saving where supported by the pinned upstream build. IKARISMC separately manages its bounded compute and I/O work; its `async-entity-tracking` YAML key is compatibility-only.
 - **Lithium & Gale Optimizations:** Sleeping Block Entities, DAB (Dynamic Activation of Brain), fast math/SIMD/block-entity checks, and reduced memory/allocation overhead across entity ticking and chunk lookups.
 - **Paper & Purpur Ecosystem:** Full Paper/Purpur API compatibility, region-file & chunk I/O improvements, and upstream `world-rules` / `gameplay` / `display` / `performance` options mirrored into `ikaris/ikaris.yml`.
 - **Plugin-Safe Defaults:** Experimental/unsafe flags (`parallel-world-ticking`, `optimize-non-flush-packet-sending`, `unsafe-worldgen-rng`) stay `false` so anti-cheats, multi-world plugins, and vanilla farms work identically.
@@ -64,11 +68,11 @@ This repository is an **IkarisMC source overlay and build automation project**, 
 The script now fails clearly if either expected JAR is not produced; it will not silently copy an arbitrary or missing JAR.
 Output JARs:
 - `dist/ikaris-server.jar`
-- `dist/ikaris-api-1.1.0.jar`
+- `dist/ikaris-api-1.1.3.jar`
 
 ## GitHub Actions & Releases
-- Every push to `main`/`master` or manual workflow dispatch builds `ikaris-server.jar` and `ikaris-api-1.1.0.jar` as artifacts.
-- Pushing a version tag (e.g. `git tag v1.1.0 && git push origin v1.1.0`) automatically publishes both JARs to **GitHub Releases**.
+- Every push to `main`/`master` or manual workflow dispatch builds `ikaris-server.jar` and `ikaris-api-1.1.3.jar` as artifacts.
+- Pushing a version tag (e.g. `git tag v1.1.3 && git push origin v1.1.3`) automatically publishes both JARs to **GitHub Releases**.
 
 ## License & Legal Notice
 - Licensed under the **GNU General Public License v3.0** (`LICENSE`). See `NOTICE` for upstream attributions (**Leaf**, **Paper**, **Gale**, **Purpur**, **Pufferfish**, **Lithium**).

@@ -2,6 +2,7 @@ package com.ikaris.command;
 
 import com.ikaris.core.concurrent.IkarisExecutors;
 import com.ikaris.core.concurrent.IkarisPerformanceMonitor;
+import com.ikaris.core.IkarisServerHooks;
 import com.ikaris.core.config.IkarisConfig;
 import com.ikaris.core.network.IkarisNetworkManager;
 import com.ikaris.entity.IkarisEntityManager;
@@ -59,10 +60,11 @@ public final class IkarisQolCommands {
                             curTps, mspt, IkarisPerformanceMonitor.peakMspt(), dist,
                             IkarisPerformanceMonitor.lastHotspot(), IkarisPerformanceMonitor.diagnoseBottleneck()));
                     sender.sendMessage(ChatColor.GRAY + String.format(
-                            "Throttled AI: %d/%d | AsyncTracker: %s | Workers: %d (active %d) | IO active: %d",
+                            "Throttled AI: %d/%d | CPU: %d | Workers: %d (tasks %d) | Chunk: %d (tasks %d) | Compute queue: %d | Background: %s | IO: %d/64",
                             IkarisEntityManager.lastThrottledMobs(), IkarisEntityManager.lastTotalMobs(),
-                            IkarisConfig.asyncEntityTracking() ? "ON" : "OFF",
-                            IkarisExecutors.workerCount(), IkarisExecutors.activeWorkerTasks(), IkarisExecutors.ioQueueSize()));
+                            IkarisExecutors.effectiveCpuCount(), IkarisExecutors.workerCount(), IkarisExecutors.activeWorkerTasks(),
+                            IkarisExecutors.chunkWorkerCount(), IkarisExecutors.activeChunkTasks(), IkarisExecutors.computeQueueSize(),
+                            IkarisExecutors.isBackgroundThrottled() ? "PAUSED" : "ACTIVE", IkarisExecutors.ioQueueSize()));
                     return true;
                 }
                 if (args.length > 0 && args[0].equalsIgnoreCase("hotspots")) {
@@ -87,7 +89,12 @@ public final class IkarisQolCommands {
                         return true;
                     }
                     sender.sendMessage(ChatColor.AQUA + "Starting async config & players backup...");
-                    IkarisExecutors.runIo(() -> runBackupAsync(sender));
+                    IkarisExecutors.runIo(() -> runBackupAsync(sender)).whenComplete((ignored, failure) -> {
+                        if (failure != null) {
+                            BACKUP_RUNNING.set(false);
+                            sendToSender(sender, ChatColor.RED + "Backup could not be queued: " + failure.getMessage());
+                        }
+                    });
                     return true;
                 }
                 sender.sendMessage(ChatColor.AQUA + "IkarisMC | /ikaris <backup|help|hotspots|playit|cmdwhitelist|reload|report> | /tps | /tpsbar | /threads | /entities | /creator");
@@ -277,11 +284,23 @@ public final class IkarisQolCommands {
                 }
             }
             long kb = Files.size(outZip) / 1024;
-            sender.sendMessage(ChatColor.GREEN + "Backup complete: " + outZip + " (" + count + " files, " + kb + " KB)");
+            sendToSender(sender, ChatColor.GREEN + "Backup complete: " + outZip + " (" + count + " files, " + kb + " KB)");
         } catch (Exception e) {
-            sender.sendMessage(ChatColor.RED + "Backup failed: " + e.getMessage());
+            sendToSender(sender, ChatColor.RED + "Backup failed: " + e.getMessage());
         } finally {
             BACKUP_RUNNING.set(false);
+        }
+    }
+
+
+    private static void sendToSender(CommandSender sender, String message) {
+        if (Bukkit.isPrimaryThread()) {
+            sender.sendMessage(message);
+            return;
+        }
+        org.bukkit.plugin.Plugin plugin = IkarisServerHooks.internalPlugin();
+        if (plugin != null && plugin.isEnabled()) {
+            Bukkit.getScheduler().runTask(plugin, () -> sender.sendMessage(message));
         }
     }
 

@@ -1,4 +1,4 @@
-# IkarisMC 1.1.0 — Complete Feature & Config Reference
+# IkarisMC 1.1.3 — Complete Feature & Config Reference
 
 **Base:** Leaf `ver/26.3` (Minecraft `26.3`, Java 25, Paperweight)
 
@@ -118,7 +118,7 @@
 
 * **`performance.adaptive-distance.min-view-distance`** *(default: `6`)* — Minimum view distance floor during MSPT spikes.
 
-* **`performance.async-entity-tracking`** *(default: `true`)* — Parallelizes `ChunkMap` entity visibility tracking across `ikaris-worker-*` threads.
+* **`performance.async-entity-tracking`** *(default: `true`)* — Retained for config compatibility only. This overlay does not parallelize Bukkit entity access; actual `ChunkMap` tracking behavior is owned by the pinned Leaf upstream implementation.
 
 * **`performance.async-mob-spawning`** *(default: `true`)* — Computes mob-cap & spawn-density snapshots off-thread while keeping vanilla farm rates intact.
 
@@ -226,7 +226,7 @@
 
 ## 12. Core Systems, GUI & Developer API
 
-* **Leaf `ver/26.3` Base:** Includes Paper, Gale, Purpur, and Lithium (Sleeping Block Entities, Async Pathfinding with bounded queue rejection, Async Mob Spawning, Async Entity Tracking, Async PlayerData Save, DAB).
+* **Leaf `ver/26.3` Base:** Inherits Paper, Gale, Purpur, and Lithium changes from the pinned upstream source. Exact async module availability and implementation are defined by that upstream checkout; the IKARISMC overlay does not claim to implement parallel world ticking or NMS entity tracking.
 
 * **IkarisLeafBridge:** Automatically imports defaults from all upstream server `.yml` files into clean IkarisMC sections (`display`, `gameplay`, `performance`, `world-rules`) without exposing `bukkit`/`spigot`/`purpur`/`paper` headings, and syncs edits back.
 

@@ -51,7 +51,7 @@ public final class IkarisDiscordAlerts {
                 HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                         .timeout(Duration.ofSeconds(10))
                         .header("Content-Type", "application/json")
-                        .header("User-Agent", "IkarisMC/1.1.0")
+                        .header("User-Agent", "IkarisMC/1.1.3")
                         .POST(HttpRequest.BodyPublishers.ofString(payload))
                         .build();
                 HttpResponse<Void> resp = CLIENT.send(req, HttpResponse.BodyHandlers.discarding());

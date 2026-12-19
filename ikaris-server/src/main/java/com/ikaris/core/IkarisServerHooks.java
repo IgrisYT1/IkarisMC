@@ -6,6 +6,7 @@ import com.ikaris.command.IkarisQolCommands;
 import com.ikaris.core.concurrent.IkarisAdaptiveScaler;
 import com.ikaris.core.concurrent.IkarisAutoRestart;
 import com.ikaris.core.concurrent.IkarisExecutors;
+import com.ikaris.core.concurrent.IkarisCpuBudgetManager;
 import com.ikaris.core.concurrent.IkarisPerformanceMonitor;
 import com.ikaris.core.concurrent.IkarisWatchdog;
 import com.ikaris.core.config.IkarisConfig;
@@ -132,9 +133,10 @@ public final class IkarisServerHooks implements Listener {
                 return IkarisPerformanceMonitor.snapshotHotspots(world, limit);
             }
         });
-        LOGGER.info("IkarisMC ({}) initialized | {} | Workers: {} | ChunkWorkers: {}",
-                IkarisBrand.SERVER_BRAND, IkarisBrand.madeBy(),
-                IkarisExecutors.workerCount(), IkarisExecutors.chunkWorkerCount());
+        LOGGER.info("IkarisMC ({}) initialized | {} | Effective CPUs: {} | Workers: {} | ChunkWorkers: {} | LeafPathfinding: {}",
+                IkarisBrand.SERVER_BRAND, IkarisBrand.madeBy(), IkarisExecutors.effectiveCpuCount(),
+                IkarisExecutors.workerCount(), IkarisExecutors.chunkWorkerCount(),
+                IkarisCpuBudgetManager.leafPathfindingThreads());
 
         IkarisExecutors.scheduledPool().scheduleAtFixedRate(() -> {
             if (TPS_BARS.isEmpty()) return;
@@ -382,10 +384,10 @@ public final class IkarisServerHooks implements Listener {
             @Override
             public boolean execute(CommandSender sender, String label, String[] args) {
                 sender.sendMessage(ChatColor.AQUA + String.format(
-                        "IkarisMC Multithreading | Workers: %d (active %d) | ChunkWorkers: %d (active %d) | IOQueue: %d/64",
-                        IkarisExecutors.workerCount(), IkarisExecutors.activeWorkerTasks(),
-                        IkarisExecutors.chunkWorkerCount(), IkarisExecutors.activeChunkTasks(),
-                        IkarisExecutors.ioQueueSize()));
+                        "IkarisMC Multithreading | CPUs: %d | Workers: %d (tasks %d) | Chunk: %d (tasks %d) | Compute queue: %d | Background: %s | IO: %d/64",
+                        IkarisExecutors.effectiveCpuCount(), IkarisExecutors.workerCount(), IkarisExecutors.activeWorkerTasks(),
+                        IkarisExecutors.chunkWorkerCount(), IkarisExecutors.activeChunkTasks(), IkarisExecutors.computeQueueSize(),
+                        IkarisExecutors.isBackgroundThrottled() ? "PAUSED" : "ACTIVE", IkarisExecutors.ioQueueSize()));
                 return true;
             }
         });

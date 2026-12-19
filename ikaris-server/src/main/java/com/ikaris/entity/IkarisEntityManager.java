@@ -25,7 +25,7 @@ import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -43,9 +43,9 @@ public final class IkarisEntityManager {
     private static final AtomicInteger LAST_TOTAL = new AtomicInteger();
     private static final AtomicInteger LAST_THROTTLED = new AtomicInteger();
     private static final AtomicBoolean SCAN_IN_FLIGHT = new AtomicBoolean(false);
-    private static final Queue<Mob> pendingPause = new ConcurrentLinkedQueue<>();
-    private static final Queue<Mob> pendingWake = new ConcurrentLinkedQueue<>();
-    private static final Queue<Mob> pendingStopPath = new ConcurrentLinkedQueue<>();
+    private static final Queue<Mob> pendingPause = new ArrayBlockingQueue<>(8192);
+    private static final Queue<Mob> pendingWake = new ArrayBlockingQueue<>(8192);
+    private static final Queue<Mob> pendingStopPath = new ArrayBlockingQueue<>(8192);
     private static final Map<UUID, long[]> stuckTracker = new ConcurrentHashMap<>();
     private static volatile long lastScanMs = 0L;
 
@@ -53,27 +53,29 @@ public final class IkarisEntityManager {
 
     public static void tick() {
         int budget = MAX_COMMITS_PER_TICK;
-        Mob m;
-        while (budget > 0 && (m = pendingPause.poll()) != null) {
-            if (m.isValid() && m.isAware()) {
-                m.setAware(false);
+        Mob mob;
+        while (budget > 0 && (mob = pendingPause.poll()) != null) {
+            if (mob.isValid() && mob.isAware()) {
+                mob.setAware(false);
                 budget--;
             }
         }
-        while (budget > 0 && (m = pendingWake.poll()) != null) {
-            if (m.isValid() && !m.isAware()) {
-                m.setAware(true);
+        while (budget > 0 && (mob = pendingWake.poll()) != null) {
+            if (mob.isValid() && !mob.isAware()) {
+                mob.setAware(true);
                 budget--;
             }
         }
-        while (budget > 0 && (m = pendingStopPath.poll()) != null) {
-            if (m.isValid() && m.getPathfinder().hasPath()) {
-                m.getPathfinder().stopPathfinding();
+        while (budget > 0 && (mob = pendingStopPath.poll()) != null) {
+            if (mob.isValid() && mob.getPathfinder().hasPath()) {
+                mob.getPathfinder().stopPathfinding();
                 budget--;
             }
         }
 
-        if (!IkarisConfig.entityAiOptimizer() || Bukkit.getOnlinePlayers().isEmpty() || IkarisPerformanceMonitor.isSaveSmoothingActive()) return;
+        if (!IkarisConfig.entityAiOptimizer() || Bukkit.getOnlinePlayers().isEmpty()
+                || IkarisPerformanceMonitor.isSaveSmoothingActive()
+                || IkarisExecutors.isBackgroundThrottled()) return;
 
         double mspt = Bukkit.getAverageTickTime();
         double[] tpsArr = Bukkit.getTPS();
@@ -84,58 +86,67 @@ public final class IkarisEntityManager {
         if (now - lastScanMs < interval || !SCAN_IN_FLIGHT.compareAndSet(false, true)) return;
         lastScanMs = now;
 
-        List<World> worlds = Bukkit.getWorlds();
-        if (worlds.isEmpty()) {
-            SCAN_IN_FLIGHT.set(false);
-            return;
-        }
-
+        // Bukkit world/entity access and snapshot creation deliberately remain on
+        // the primary thread. Worker threads below only inspect primitive snapshots.
         record WorldBatch(double[] pCoords, Mob[] mobs, UUID[] mobIds, double[] mCoords,
-                          boolean[] aware, boolean[] villager, boolean[] boxed, boolean[] hasPath) {}
-        List<WorldBatch> batches = new ArrayList<>(worlds.size());
-
+                          boolean[] aware, boolean[] villager, boolean[] boxed, boolean[] hasPath,
+                          int[] inChunkIndex) {}
+        List<WorldBatch> batches = new ArrayList<>();
         boolean boxCheck = IkarisConfig.villagerBoxAiPause();
         boolean stuckCheck = IkarisConfig.stuckMobAiBackoff();
-        for (World w : worlds) {
-            List<Player> players = w.getPlayers();
+
+        for (World world : Bukkit.getWorlds()) {
+            List<Player> players = world.getPlayers();
             if (players.isEmpty()) continue;
-            double[] pCoords = new double[players.size() * 3];
+            double[] playerCoords = new double[players.size() * 3];
             for (int i = 0; i < players.size(); i++) {
-                Location l = players.get(i).getLocation();
-                int idx = i * 3;
-                pCoords[idx] = l.getX();
-                pCoords[idx + 1] = l.getY();
-                pCoords[idx + 2] = l.getZ();
+                Location location = players.get(i).getLocation();
+                int index = i * 3;
+                playerCoords[index] = location.getX();
+                playerCoords[index + 1] = location.getY();
+                playerCoords[index + 2] = location.getZ();
             }
+
             List<Mob> mobList = new ArrayList<>();
-            for (Entity e : w.getEntities()) {
-                if (e instanceof Mob mob && !mob.isDead()) mobList.add(mob);
+            for (Entity entity : world.getEntities()) {
+                if (entity instanceof Mob current && !current.isDead()) mobList.add(current);
             }
             if (mobList.isEmpty()) continue;
-            int n = mobList.size();
+
+            int count = mobList.size();
             Mob[] mobs = mobList.toArray(new Mob[0]);
-            UUID[] mobIds = new UUID[n];
-            double[] mCoords = new double[n * 3];
-            boolean[] aware = new boolean[n];
-            boolean[] villager = new boolean[n];
-            boolean[] boxed = new boolean[n];
-            boolean[] hasPath = new boolean[n];
-            for (int i = 0; i < n; i++) {
-                Mob mob = mobs[i];
-                // Capture all Bukkit entity identity on the server thread. Worker
-                // threads below operate only on primitive snapshots and UUIDs.
-                mobIds[i] = mob.getUniqueId();
-                Location ml = mob.getLocation();
-                int idx = i * 3;
-                mCoords[idx] = ml.getX();
-                mCoords[idx + 1] = ml.getY();
-                mCoords[idx + 2] = ml.getZ();
-                aware[i] = mob.isAware();
-                villager[i] = (mob instanceof Villager);
-                boxed[i] = boxCheck && villager[i] && isBoxedVillager(ml);
-                hasPath[i] = stuckCheck && aware[i] && !villager[i] && mob.getPathfinder().hasPath();
+            UUID[] mobIds = new UUID[count];
+            double[] mobCoords = new double[count * 3];
+            boolean[] aware = new boolean[count];
+            boolean[] villagers = new boolean[count];
+            boolean[] boxed = new boolean[count];
+            boolean[] hasPath = new boolean[count];
+            int[] inChunkIndex = new int[count];
+            Map<Long, Integer> chunkCounts = new HashMap<>();
+
+            for (int i = 0; i < count; i++) {
+                Mob current = mobs[i];
+                mobIds[i] = current.getUniqueId();
+                Location location = current.getLocation();
+                int index = i * 3;
+                double x = location.getX();
+                double y = location.getY();
+                double z = location.getZ();
+                mobCoords[index] = x;
+                mobCoords[index + 1] = y;
+                mobCoords[index + 2] = z;
+                aware[i] = current.isAware();
+                villagers[i] = current instanceof Villager;
+                boxed[i] = boxCheck && villagers[i] && isBoxedVillager(location);
+                hasPath[i] = stuckCheck && aware[i] && !villagers[i] && current.getPathfinder().hasPath();
+
+                int chunkX = ((int) Math.floor(x)) >> 4;
+                int chunkZ = ((int) Math.floor(z)) >> 4;
+                long key = (((long) chunkX) << 32) | (chunkZ & 0xffffffffL);
+                inChunkIndex[i] = chunkCounts.merge(key, 1, Integer::sum);
             }
-            batches.add(new WorldBatch(pCoords, mobs, mobIds, mCoords, aware, villager, boxed, hasPath));
+            batches.add(new WorldBatch(playerCoords, mobs, mobIds, mobCoords, aware,
+                    villagers, boxed, hasPath, inChunkIndex));
         }
 
         if (batches.isEmpty()) {
@@ -143,94 +154,85 @@ public final class IkarisEntityManager {
             return;
         }
 
-        double range = IkarisConfig.entityActivationRange();
-        double rangeSq = range * range;
-        double vRange = IkarisConfig.villagerActivationRange();
-        double vRangeSq = vRange * vRange;
-        int denseCap = IkarisConfig.denseMobAiCapPerChunk();
+        final double range = IkarisConfig.entityActivationRange();
+        final double rangeSq = range * range;
+        final double villagerRange = IkarisConfig.villagerActivationRange();
+        final double villagerRangeSq = villagerRange * villagerRange;
+        final int denseCap = IkarisConfig.denseMobAiCapPerChunk();
+        final AtomicInteger throttled = new AtomicInteger();
+        final int total = batches.stream().mapToInt(batch -> batch.mobs().length).sum();
+        final int globalSliceSize = Math.max(SLICE_SIZE, (total + 127) / 128);
+        List<CompletableFuture<Void>> tasks = new ArrayList<>();
 
-        IkarisExecutors.runWorker(() -> {
-            try {
-                AtomicInteger total = new AtomicInteger(0);
-                AtomicInteger throttled = new AtomicInteger(0);
-                List<CompletableFuture<Void>> sliceFutures = new ArrayList<>();
+        // Submit independent slices directly. Do not submit child tasks from a
+        // worker and then join them: that pattern deadlocks a one-thread budget.
+        for (WorldBatch batch : batches) {
+            int count = batch.mobs().length;
+            int sliceSize = globalSliceSize;
+            for (int start = 0; start < count; start += sliceSize) {
+                final int from = start;
+                final int to = Math.min(count, start + sliceSize);
+                tasks.add(IkarisExecutors.runWorker(() -> {
+                    double[] playerCoords = batch.pCoords();
+                    double[] mobCoords = batch.mCoords();
+                    for (int i = from; i < to; i++) {
+                        int index = i * 3;
+                        double x = mobCoords[index];
+                        double y = mobCoords[index + 1];
+                        double z = mobCoords[index + 2];
+                        double minDistanceSq = Double.MAX_VALUE;
+                        for (int p = 0; p < playerCoords.length; p += 3) {
+                            double dx = x - playerCoords[p];
+                            double dy = y - playerCoords[p + 1];
+                            double dz = z - playerCoords[p + 2];
+                            double distanceSq = dx * dx + dy * dy + dz * dz;
+                            if (distanceSq < minDistanceSq) minDistanceSq = distanceSq;
+                        }
 
-                for (WorldBatch wb : batches) {
-                    int mCount = wb.mobs().length;
-                    total.addAndGet(mCount);
-
-                    Map<Long, Integer> chunkSeq = new HashMap<>();
-                    int[] inChunkIndex = new int[mCount];
-                    double[] mc = wb.mCoords();
-                    for (int i = 0; i < mCount; i++) {
-                        int mi = i * 3;
-                        int cx = ((int) Math.floor(mc[mi])) >> 4;
-                        int cz = ((int) Math.floor(mc[mi + 2])) >> 4;
-                        long chunkKey = (((long) cx) << 32) | (cz & 0xffffffffL);
-                        inChunkIndex[i] = chunkSeq.merge(chunkKey, 1, Integer::sum);
-                    }
-
-                    for (int start = 0; start < mCount; start += SLICE_SIZE) {
-                        final int s = start;
-                        final int end = Math.min(mCount, start + SLICE_SIZE);
-                        sliceFutures.add(IkarisExecutors.runWorker(() -> {
-                            double[] pc = wb.pCoords();
-                            for (int i = s; i < end; i++) {
-                                int mi = i * 3;
-                                double mx = mc[mi], my = mc[mi + 1], mz = mc[mi + 2];
-                                double minSq = Double.MAX_VALUE;
-                                for (int p = 0; p < pc.length; p += 3) {
-                                    double dx = mx - pc[p];
-                                    double dy = my - pc[p + 1];
-                                    double dz = mz - pc[p + 2];
-                                    double d = dx * dx + dy * dy + dz * dz;
-                                    if (d < minSq) minSq = d;
+                        boolean villager = batch.villager()[i];
+                        double limitSq = villager ? villagerRangeSq : rangeSq;
+                        boolean nearVillager = villager && minDistanceSq <= 64.0D;
+                        boolean shouldPause = !nearVillager && (batch.boxed()[i]
+                                || minDistanceSq > limitSq
+                                || (denseCapActive && batch.inChunkIndex()[i] > denseCap));
+                        if (shouldPause) {
+                            throttled.incrementAndGet();
+                            if (batch.aware()[i]) pendingPause.offer(batch.mobs()[i]);
+                        } else if (!batch.aware()[i]) {
+                            pendingWake.offer(batch.mobs()[i]);
+                        } else if (batch.hasPath()[i]) {
+                            long packedPos = (((long) (int) Math.floor(x)) << 38)
+                                    | (((long) ((int) Math.floor(y) & 0xFFF)) << 26)
+                                    | ((long) ((int) Math.floor(z) & 0x3FFFFFF));
+                            UUID id = batch.mobIds()[i];
+                            long[] state = stuckTracker.computeIfAbsent(id, ignored -> new long[]{packedPos, 0L});
+                            if (state[0] == packedPos) {
+                                state[1]++;
+                                if (state[1] >= 2L) {
+                                    state[1] = 0L;
+                                    pendingStopPath.offer(batch.mobs()[i]);
                                 }
-                                double limitSq = wb.villager()[i] ? vRangeSq : rangeSq;
-                                boolean nearPlayerVillager = wb.villager()[i] && minSq <= 64.0D;
-                                boolean shouldPause = !nearPlayerVillager && (wb.boxed()[i] || (minSq > limitSq) || (denseCapActive && inChunkIndex[i] > denseCap));
-                                if (shouldPause) {
-                                    throttled.incrementAndGet();
-                                    if (wb.aware()[i]) pendingPause.offer(wb.mobs()[i]);
-                                } else {
-                                    if (!wb.aware()[i]) {
-                                        pendingWake.offer(wb.mobs()[i]);
-                                    } else if (wb.hasPath()[i]) {
-                                        long packedPos = (((long) (int) Math.floor(mx)) << 38)
-                                                | (((long) ((int) Math.floor(my) & 0xFFF)) << 26)
-                                                | ((long) ((int) Math.floor(mz) & 0x3FFFFFF));
-                                        UUID id = wb.mobIds()[i];
-                                        long[] state = stuckTracker.computeIfAbsent(id, k -> new long[]{packedPos, 0L});
-                                        if (state[0] == packedPos) {
-                                            state[1]++;
-                                            if (state[1] >= 2L) {
-                                                state[1] = 0L;
-                                                pendingStopPath.offer(wb.mobs()[i]);
-                                            }
-                                        } else {
-                                            state[0] = packedPos;
-                                            state[1] = 0L;
-                                        }
-                                    }
-                                }
+                            } else {
+                                state[0] = packedPos;
+                                state[1] = 0L;
                             }
-                        }));
+                        }
                     }
-                }
-
-                CompletableFuture.allOf(sliceFutures.toArray(new CompletableFuture[0])).join();
-                LAST_TOTAL.set(total.get());
-                LAST_THROTTLED.set(throttled.get());
-                if (stuckTracker.size() > 4096) {
-                    stuckTracker.clear();
-                }
-            } finally {
-                SCAN_IN_FLIGHT.set(false);
+                }));
             }
-        }).whenComplete((ignored, failure) -> {
-            // The task body cannot execute its finally block if the executor rejects
-            // submission, so release the scan gate here as well.
-            if (failure != null) SCAN_IN_FLIGHT.set(false);
+        }
+
+        CompletableFuture.allOf(tasks.toArray(new CompletableFuture[0])).whenComplete((ignored, failure) -> {
+            LAST_TOTAL.set(total);
+            LAST_THROTTLED.set(throttled.get());
+            if (stuckTracker.size() > 4096) stuckTracker.clear();
+            if (failure != null) {
+                // This optimizer is optional; queue saturation skips a scan rather
+                // than running extra work on the server thread.
+                org.slf4j.LoggerFactory.getLogger(IkarisEntityManager.class)
+                        .debug("IKARISMC entity snapshot work was partially rejected", failure);
+            }
+            SCAN_IN_FLIGHT.set(false);
         });
     }
 

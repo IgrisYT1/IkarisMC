@@ -1,5 +1,6 @@
 package com.ikaris.core.config;
 
+import com.ikaris.core.concurrent.IkarisCpuBudgetManager;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.slf4j.Logger;
@@ -66,16 +67,14 @@ public final class IkarisLeafBridge {
         System.setProperty("ikaris.simdMapRendering", String.valueOf(IkarisConfig.simdMapRendering()));
 
         // 2. Sync runtime static fields in Leaf's loaded config modules (safe reflection)
-        int cores = Runtime.getRuntime().availableProcessors();
-        int resolvedPathThreads = IkarisConfig.pathfindingThreads() > 0
-                ? Math.min(IkarisConfig.pathfindingThreads(), Math.max(1, cores))
-                : Math.max(1, Math.min(4, cores / 3));
+        int resolvedPathThreads = IkarisCpuBudgetManager.leafPathfindingThreads();
+        boolean enableAsyncPathfinding = IkarisConfig.asyncPathfinding() && resolvedPathThreads > 0;
         // Only disable AsyncMobSpawning at runtime; enabling it before reboot could hit uninitialized boot pools
         if (!IkarisConfig.asyncMobSpawning()) {
             setStaticBoolean("org.dreeam.leaf.config.modules.async.AsyncMobSpawning", "enabled", false);
         }
-        setStaticBoolean("org.dreeam.leaf.config.modules.async.AsyncPathfinding", "enabled", IkarisConfig.asyncPathfinding());
-        setStaticInt("org.dreeam.leaf.config.modules.async.AsyncPathfinding", "maxThreads", resolvedPathThreads);
+        setStaticBoolean("org.dreeam.leaf.config.modules.async.AsyncPathfinding", "enabled", enableAsyncPathfinding);
+        if (enableAsyncPathfinding) setStaticInt("org.dreeam.leaf.config.modules.async.AsyncPathfinding", "maxThreads", resolvedPathThreads);
         // Only enable AsyncPlayerDataSave in-memory if Leaf initialized IO_POOL at boot (prevents NPE on first boot)
         if (!IkarisConfig.asyncPlayerSave() || isStaticNonNull("org.dreeam.leaf.async.AsyncPlayerDataSaving", "IO_POOL")) {
             setStaticBoolean("org.dreeam.leaf.config.modules.async.AsyncPlayerDataSave", "enabled", IkarisConfig.asyncPlayerSave());
@@ -87,8 +86,8 @@ public final class IkarisLeafBridge {
         // 3. Sync Leaf/Gale performance toggles from ikaris.yml
         Map<String, Object> leafUpdates = new LinkedHashMap<>();
         leafUpdates.put("async.async-mob-spawning.enabled", IkarisConfig.asyncMobSpawning());
-        leafUpdates.put("async.async-pathfinding.enabled", IkarisConfig.asyncPathfinding());
-        leafUpdates.put("async.async-pathfinding.max-threads", resolvedPathThreads);
+        leafUpdates.put("async.async-pathfinding.enabled", enableAsyncPathfinding);
+        if (enableAsyncPathfinding) leafUpdates.put("async.async-pathfinding.max-threads", resolvedPathThreads);
         leafUpdates.put("async.async-playerdata-save.enabled", IkarisConfig.asyncPlayerSave());
         leafUpdates.put("async.parallel-world-ticking.enabled", IkarisConfig.experimentalParallelWorldTicking());
         leafUpdates.put("network.optimize-non-flush-packet-sending", IkarisConfig.experimentalOptimizeNonFlushPackets());

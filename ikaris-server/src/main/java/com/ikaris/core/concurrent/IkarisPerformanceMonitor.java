@@ -64,6 +64,7 @@ public final class IkarisPerformanceMonitor {
         double[] tpsArr = Bukkit.getTPS();
         double tps = tpsArr.length > 0 ? Math.min(20.0, tpsArr[0]) : 20.0;
         double mspt = Bukkit.getAverageTickTime();
+        IkarisExecutors.updateTickPressure(mspt, tps);
         if (mspt > peakMspt) peakMspt = mspt;
 
         long now = System.currentTimeMillis();
@@ -73,6 +74,10 @@ public final class IkarisPerformanceMonitor {
             HOTSPOT_SCAN_REQUESTED.set(true);
         }
         if (isSaveSmoothingActive()) return;
+        if (IkarisExecutors.isBackgroundThrottled()) {
+            HOTSPOT_SCAN_REQUESTED.set(true);
+            return;
+        }
         if (!HOTSPOT_SCAN_REQUESTED.compareAndSet(true, false)) return;
         if (!SCAN_IN_FLIGHT.compareAndSet(false, true)) return;
 
@@ -152,6 +157,10 @@ public final class IkarisPerformanceMonitor {
 
     /** Snapshots loaded chunks on the calling tick thread and ranks the top 5 laggiest chunks on ikaris-worker-*. */
     public static void sendTopHotspotsAsync(CommandSender sender, String worldName) {
+        if (IkarisExecutors.isBackgroundThrottled()) {
+            sender.sendMessage(ChatColor.RED + "Hotspot scan is temporarily paused while the server recovers from tick overload.");
+            return;
+        }
         List<World> targetWorlds;
         if (worldName != null && !worldName.isBlank()) {
             World specific = Bukkit.getWorld(worldName);

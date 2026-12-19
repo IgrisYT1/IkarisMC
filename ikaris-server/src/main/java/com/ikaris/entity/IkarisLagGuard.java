@@ -59,7 +59,8 @@ public final class IkarisLagGuard implements Listener {
         }
 
         if ((++tickCounter % 20) != 0) return;
-        if (!IkarisConfig.lagGuardEnabled() || !IkarisConfig.lagGuardMobCapCleanup() || Bukkit.getOnlinePlayers().isEmpty()) return;
+        if (!IkarisConfig.lagGuardEnabled() || !IkarisConfig.lagGuardMobCapCleanup()
+                || Bukkit.getOnlinePlayers().isEmpty() || IkarisExecutors.isBackgroundThrottled()) return;
         long now = System.currentTimeMillis();
 
         if (now - lastMobCapCheckMs >= 10_000L
@@ -97,6 +98,8 @@ public final class IkarisLagGuard implements Listener {
                 } finally {
                     SCAN_IN_FLIGHT.set(false);
                 }
+            }).whenComplete((ignored, failure) -> {
+                if (failure != null) SCAN_IN_FLIGHT.set(false);
             });
         }
     }

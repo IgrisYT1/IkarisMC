@@ -1,6 +1,7 @@
 package com.ikaris.core.network;
 
 import com.ikaris.core.concurrent.IkarisExecutors;
+import com.ikaris.core.IkarisServerHooks;
 import com.ikaris.core.config.IkarisConfig;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
@@ -134,24 +135,40 @@ public final class IkarisNetworkManager implements Listener {
                         .build();
                 HttpRequest req = HttpRequest.newBuilder(URI.create(PLAYIT_URL))
                         .timeout(Duration.ofSeconds(30))
-                        .header("User-Agent", "IkarisMC/1.1.0")
+                        .header("User-Agent", "IkarisMC/1.1.3")
                         .GET()
                         .build();
                 HttpResponse<Path> resp = client.send(req, HttpResponse.BodyHandlers.ofFile(tmp));
                 if (resp.statusCode() >= 200 && resp.statusCode() < 300 && Files.size(tmp) > 10_000L) {
                     Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-                    sender.sendMessage(ChatColor.GREEN + "Installed plugins/playit-minecraft-plugin.jar!");
-                    sender.sendMessage(ChatColor.YELLOW + "Restart the server, then open the Playit claim link in console to get your *.joinmc.link address.");
+                    sendToSender(sender, ChatColor.GREEN + "Installed plugins/playit-minecraft-plugin.jar!");
+                    sendToSender(sender, ChatColor.YELLOW + "Restart the server, then open the Playit claim link in console to get your *.joinmc.link address.");
                 } else {
                     Files.deleteIfExists(tmp);
-                    sender.sendMessage(ChatColor.RED + "Failed to download Playit.gg plugin (HTTP " + resp.statusCode() + ").");
+                    sendToSender(sender, ChatColor.RED + "Failed to download Playit.gg plugin (HTTP " + resp.statusCode() + ").");
                 }
             } catch (Exception ex) {
-                sender.sendMessage(ChatColor.RED + "Playit.gg download failed: " + ex.getMessage());
+                sendToSender(sender, ChatColor.RED + "Playit.gg download failed: " + ex.getMessage());
             } finally {
                 PLAYIT_DOWNLOADING.set(false);
             }
+        }).whenComplete((ignored, failure) -> {
+            if (failure != null) {
+                PLAYIT_DOWNLOADING.set(false);
+                sendToSender(sender, ChatColor.RED + "Playit.gg download could not be queued: " + failure.getMessage());
+            }
         });
+    }
+
+    private static void sendToSender(CommandSender sender, String message) {
+        if (Bukkit.isPrimaryThread()) {
+            sender.sendMessage(message);
+            return;
+        }
+        Plugin plugin = IkarisServerHooks.internalPlugin();
+        if (plugin != null && plugin.isEnabled()) {
+            Bukkit.getScheduler().runTask(plugin, () -> sender.sendMessage(message));
+        }
     }
 
     private static void tryOpenUpnp() {

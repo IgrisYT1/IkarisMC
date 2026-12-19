@@ -265,7 +265,6 @@ public final class IkarisConfig {
         cfg.options().copyDefaults(true);
         applyComments(cfg);
 
-        IkarisLeafBridge.syncToLeafConfigs();
         try {
             cfg.save(file);
         } catch (IOException ignored) {}
@@ -375,6 +374,10 @@ public final class IkarisConfig {
         experimentalOptimizeNonFlushPackets = cfg.getBoolean("experimental-unsafe.optimize-non-flush-packet-sending", false);
         experimentalParallelWorldTicking = cfg.getBoolean("experimental-unsafe.parallel-world-ticking", false);
         experimentalUnsafeWorldgenRng = cfg.getBoolean("experimental-unsafe.unsafe-worldgen-rng", false);
+
+        // Apply the values just loaded from ikaris.yml. Syncing before this point
+        // used stale static defaults and ignored administrator overrides on boot.
+        IkarisLeafBridge.syncToLeafConfigs();
     }
 
     private static void applyComments(YamlConfiguration cfg) {
@@ -442,9 +445,9 @@ public final class IkarisConfig {
         cfg.setComments("performance.adaptive-distance.max-view-distance", List.of("Maximum view distance when TPS is healthy."));
         cfg.setComments("performance.adaptive-distance.min-simulation-distance", List.of("Minimum simulation distance floor during MSPT spikes."));
         cfg.setComments("performance.adaptive-distance.min-view-distance", List.of("Minimum view distance floor during MSPT spikes."));
-        cfg.setComments("performance.async-entity-tracking", List.of("Parallelizes ChunkMap entity visibility tracking across ikaris-worker-* threads."));
+        cfg.setComments("performance.async-entity-tracking", List.of("Compatibility placeholder retained for existing configs. Actual entity tracking is controlled by the pinned Leaf build; this overlay does not parallelize Bukkit entity access."));
         cfg.setComments("performance.async-mob-spawning", List.of("Computes mob-cap & spawn-density snapshots off-thread while keeping vanilla farm rates intact."));
-        cfg.setComments("performance.async-pathfinding", List.of("Offloads eligible mob pathfinding calculations to bounded ikaris-path-* workers; queue saturation never runs work on the submitting thread."));
+        cfg.setComments("performance.async-pathfinding", List.of("Controls Leaf async pathfinding. Its thread count is CPU-budgeted separately from IKARISMC compute pools; disabled automatically on single-vCPU containers."));
         cfg.setComments("performance.async-player-save", List.of("Offloads player .dat NBT compression & writes to ikaris-io-* while server is running."));
         cfg.setComments("performance.auto-restart-hours", List.of("Scheduled auto-restart interval in hours (0 = disabled, max 168 = 7 days) with a 30m BossBar countdown."));
         cfg.setComments("performance.biome-light-cache", List.of("Caches repeated per-tick biome/light lookups."));
@@ -471,9 +474,9 @@ public final class IkarisConfig {
         cfg.setComments("performance.villager-poi-cooldown", List.of("Adds a 3s cooldown after failed villager POI searches in trading halls."));
         cfg.setComments("performance.watchdog-enabled", List.of("Logs main-thread stack dumps to logs/tps_drop.log & logs/crash.log on server stalls."));
         cfg.setComments("performance.watchdog-stall-ms", List.of("Main-thread stall duration (ms) before watchdog triggers."));
-        cfg.setComments("performance.chunk-threads", List.of("Chunk worker thread count (0 = conservative CPU-aware automatic sizing)."));
-        cfg.setComments("performance.pathfinding-threads", List.of("Async pathfinding thread count (0 = conservative CPU-aware automatic sizing; synced to Leaf)."));
-        cfg.setComments("performance.worker-threads", List.of("Worker thread count for Ikaris async pools (0 = conservative CPU-aware automatic sizing)."));
+        cfg.setComments("performance.chunk-threads", List.of("Chunk-side compute worker count (0 = automatic). Shares the total IKARISMC compute budget with worker threads; on one-compute-thread hosts both lanes share one executor."));
+        cfg.setComments("performance.pathfinding-threads", List.of("Leaf async pathfinding thread count (0 = automatic and cgroup-aware). Reserved before IKARISMC worker pools are sized."));
+        cfg.setComments("performance.worker-threads", List.of("IKARISMC worker thread count (0 = automatic). Respects cgroup CPU quotas and shares a bounded total compute budget with chunk workers."));
         cfg.setComments("performance.world-save-smoothing", List.of("Pauses background entity/hotspot scans for 1.5s during world saves."));
 
         cfg.setComments("security", List.of("", "=== Security, Whitelist & Plugin Protection ==="));
