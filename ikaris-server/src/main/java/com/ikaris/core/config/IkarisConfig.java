@@ -62,11 +62,11 @@ public final class IkarisConfig {
 
     // Lag Guard (A-Z)
     private static volatile boolean lagGuardEnabled = true;
-    private static volatile boolean lagGuardHopperThrottle = true;
+    private static volatile boolean lagGuardHopperThrottle = false;
     private static volatile int maxMobsPerChunk = 32;
     private static volatile boolean lagGuardMobCapCleanup = true;
     private static volatile double lagGuardMsptThreshold = 45.0;
-    private static volatile boolean lagGuardRedstoneThrottle = true;
+    private static volatile boolean lagGuardRedstoneThrottle = false;
 
     // Logging (A-Z)
     private static volatile boolean auditEnabled = true;
@@ -191,11 +191,11 @@ public final class IkarisConfig {
 
         // 2. Lag Guard (A-Z)
         cfg.addDefault("lag-guard.enabled", true);
-        cfg.addDefault("lag-guard.hopper-throttle", true);
+        cfg.addDefault("lag-guard.hopper-throttle", false);
         cfg.addDefault("lag-guard.max-mobs-per-chunk", 32);
         cfg.addDefault("lag-guard.mob-cap-cleanup", true);
         cfg.addDefault("lag-guard.mspt-threshold", 45.0);
-        cfg.addDefault("lag-guard.redstone-throttle", true);
+        cfg.addDefault("lag-guard.redstone-throttle", false);
 
         // 3. Logging (A-Z)
         cfg.addDefault("logging.audit-enabled", true);
@@ -306,11 +306,11 @@ public final class IkarisConfig {
 
         // Load Lag Guard
         lagGuardEnabled = cfg.getBoolean("lag-guard.enabled", true);
-        lagGuardHopperThrottle = cfg.getBoolean("lag-guard.hopper-throttle", true);
+        lagGuardHopperThrottle = cfg.getBoolean("lag-guard.hopper-throttle", false);
         maxMobsPerChunk = Math.max(8, cfg.getInt("lag-guard.max-mobs-per-chunk", 32));
         lagGuardMobCapCleanup = cfg.getBoolean("lag-guard.mob-cap-cleanup", true);
         lagGuardMsptThreshold = Math.max(25.0, cfg.getDouble("lag-guard.mspt-threshold", 45.0));
-        lagGuardRedstoneThrottle = cfg.getBoolean("lag-guard.redstone-throttle", true);
+        lagGuardRedstoneThrottle = cfg.getBoolean("lag-guard.redstone-throttle", false);
 
         // Load Logging
         auditEnabled = cfg.getBoolean("logging.audit-enabled", true);
@@ -419,11 +419,11 @@ public final class IkarisConfig {
 
         cfg.setComments("lag-guard", List.of("", "=== Optimization & Spike Protection (Lag Guard) ==="));
         cfg.setComments("lag-guard.enabled", List.of("Master toggle for emergency spike protection."));
-        cfg.setComments("lag-guard.hopper-throttle", List.of("Throttles hopper transfers when MSPT exceeds threshold + 10ms."));
+        cfg.setComments("lag-guard.hopper-throttle", List.of("Opt-in: throttles hopper transfers when MSPT exceeds threshold + 10ms (false by default for zero farm nerfs)."));
         cfg.setComments("lag-guard.max-mobs-per-chunk", List.of("Max unnamed, non-persistent mobs per chunk before cleanup triggers above threshold."));
         cfg.setComments("lag-guard.mob-cap-cleanup", List.of("Trims excess unnamed mobs above max-mobs-per-chunk during MSPT spikes."));
         cfg.setComments("lag-guard.mspt-threshold", List.of("MSPT threshold before Lag Guard protections activate."));
-        cfg.setComments("lag-guard.redstone-throttle", List.of("Cooldowns rapid redstone clocks during MSPT spikes."));
+        cfg.setComments("lag-guard.redstone-throttle", List.of("Opt-in: cooldowns rapid redstone clocks during MSPT spikes (false by default for zero farm nerfs)."));
 
         cfg.setComments("logging", List.of("", "=== Server Logs, Bans, Whitelist & Audit (Start/Stop/Players/Deaths/Kicks) ==="));
         cfg.setComments("logging.audit-enabled", List.of("Master toggle for Ikaris logs (general, players, deaths, kicks, world_save, crash, tps_drop)."));
@@ -455,7 +455,7 @@ public final class IkarisConfig {
         cfg.setComments("performance.entity-ai-optimizer", List.of("Enables parallel mob AI pausing for distant, dense, boxed, or stuck mobs."));
         cfg.setComments("performance.fast-block-entity-isremoved", List.of("Uses direct BlockEntity reference for isRemoved() checks in LevelChunk ticking."));
         cfg.setComments("performance.fast-distance-fma", List.of("Uses Math.fma & Math.sqrt in Entity distanceTo/distanceToSqr for faster CPU pipelining."));
-        cfg.setComments("performance.fast-math-trig", List.of("Uses a 4096-entry lookup table for Mth.sin/Mth.cos in entity & fluid math."));
+        cfg.setComments("performance.fast-math-trig", List.of("Retained for config compatibility; vanilla 65,536-entry Mth trig table is preserved for full accuracy."));
         cfg.setComments("performance.fast-random", List.of("Uses lock-free ThreadLocalRandom for non-seeded visual & AI rolls."));
         cfg.setComments("performance.goal-selector-throttling", List.of("Reduces idle mob GoalSelector re-evaluation frequency without slowing active goals."));
         cfg.setComments("performance.optimize-path-follow", List.of("Avoids BlockPos allocations in PathNavigation#followThePath."));

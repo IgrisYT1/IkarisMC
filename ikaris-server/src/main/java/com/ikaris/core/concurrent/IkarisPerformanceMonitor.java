@@ -101,7 +101,7 @@ public final class IkarisPerformanceMonitor {
 
         final int totalChunks = chunks;
         final int totalEntities = entities;
-        IkarisExecutors.runWorker(() -> {
+        IkarisExecutors.runChunk(() -> {
             try {
                 snapshots.sort(Comparator.comparingInt(ChunkEntitiesSnapshot::score).reversed());
                 int topN = Math.min(3, snapshots.size());
@@ -175,7 +175,7 @@ public final class IkarisPerformanceMonitor {
                 snapshots.add(new ChunkEntitiesSnapshot(wName, c.getX(), c.getZ(), tiles, types));
             }
         }
-        IkarisExecutors.runWorker(() -> {
+        IkarisExecutors.runChunk(() -> {
             snapshots.sort(Comparator.comparingInt(ChunkEntitiesSnapshot::score).reversed());
             int limit = Math.min(5, snapshots.size());
             List<String> lines = new ArrayList<>(limit);

@@ -1,6 +1,9 @@
 package com.ikaris.core.concurrent;
 
 import com.ikaris.core.IkarisAuditLogger;
+import com.ikaris.core.IkarisServerHooks;
+import org.bukkit.Bukkit;
+import org.bukkit.plugin.Plugin;
 import com.ikaris.core.network.IkarisDiscordAlerts;
 import com.ikaris.core.IkarisBrand;
 import com.ikaris.core.config.IkarisConfig;
@@ -79,6 +82,26 @@ public final class IkarisWatchdog {
                                 StandardOpenOption.CREATE, StandardOpenOption.APPEND);
                     } catch (Exception ignored) {}
                 });
+            }
+            long emergencyMs = IkarisConfig.emergencySaveStallMs();
+            if (emergencyMs > 0L && elapsed >= emergencyMs && (now - lastEmergencySaveMs) > 60_000L) {
+                lastEmergencySaveMs = now;
+                LOGGER.error("Main tick stalled for {} ms (>= {} ms) — triggering pre-crash emergency player save!", elapsed, emergencyMs);
+                IkarisAuditLogger.logCategoryAndGeneral("crash.log", "EMERGENCY_SAVE",
+                        "Main thread stalled for " + elapsed + " ms — queuing Bukkit.savePlayers()");
+                IkarisDiscordAlerts.sendToUrl(IkarisConfig.emergencySaveDiscordWebhookUrl(),
+                        "emergency_save",
+                        "IkarisMC Pre-Crash Emergency Save",
+                        "Main server tick froze for **" + elapsed + " ms** (threshold: " + emergencyMs + " ms). Queuing `Bukkit.savePlayers()`.",
+                        0x991B1B);
+                Plugin plugin = IkarisServerHooks.internalPlugin();
+                if (plugin != null && plugin.isEnabled()) {
+                    Bukkit.getScheduler().runTask(plugin, () -> {
+                        try {
+                            Bukkit.savePlayers();
+                        } catch (Throwable ignored) {}
+                    });
+                }
             }
         }, 4, 2, TimeUnit.SECONDS);
     }
