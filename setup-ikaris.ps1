@@ -115,33 +115,19 @@ try {
     Get-ChildItem -Path $srcRoots -Recurse -Filter "MinecraftServer.java" | ForEach-Object {
         $t = [System.IO.File]::ReadAllText($_.FullName)
         if ($t -notmatch "IkarisServerHooks\.onServerTick") {
-            $t = [regex]::Replace($t, '((?:public|protected)\s+void\s+tickServer\s*\([^)]*\)\s*\{)', "`$1`n        com.ikaris.core.IkarisServerHooks.onServerTick();", 1)
+            $t = [regex]::Replace($t, '((?:public|protected)\s+void\s+tickServer\s*\([^)]*\)[^{]*\{)', "`$1`n        com.ikaris.core.IkarisServerHooks.onServerTick();", 1)
         }
         if ($t -notmatch "IkarisServerHooks\.onServerStarted") {
             $t = [regex]::Replace($t, '(this\.server\.getPluginManager\(\)\.callEvent\(new\s+org\.bukkit\.event\.server\.ServerLoadEvent)', "com.ikaris.core.IkarisServerHooks.onServerStarted();`n        `$1", 1)
         }
         if ($t -notmatch "IkarisServerHooks\.onServerShutdown") {
-            $t = [regex]::Replace($t, '((?:public|protected)\s+void\s+stopServer\s*\([^)]*\)\s*\{)', "`$1`n        com.ikaris.core.IkarisServerHooks.onServerShutdown();", 1)
+            $t = [regex]::Replace($t, '((?:public|protected)\s+void\s+stopServer\s*\([^)]*\)[^{]*\{)', "`$1`n        com.ikaris.core.IkarisServerHooks.onServerShutdown();", 1)
         }
         $t = [regex]::Replace($t, '(public\s+String\s+getServerModName\s*\(\s*\)\s*\{[^}]*return\s+)"[^"]+";', "`$1`"IkarisMC`";", 1)
         [System.IO.File]::WriteAllText($_.FullName, $t, $utf8NoBom)
         Write-Host "  -> Patched MinecraftServer.java"
     }
 
-    # Mth.java: fast trig lookup table
-    Get-ChildItem -Path $srcRoots -Recurse -Filter "Mth.java" | ForEach-Object {
-        $t = [System.IO.File]::ReadAllText($_.FullName)
-        if ($t -notmatch "IkarisNmsHooks") {
-            $tNew = [regex]::Replace($t, '(public\s+static\s+float\s+sin\s*\(\s*(?:final\s+)?double\s+(\w+)\s*\)\s*\{)', "`$1`n        if (com.ikaris.core.config.IkarisConfig.fastMathTrig()) return com.ikaris.core.concurrent.IkarisNmsHooks.fastSin(`$2);", 1)
-            $tNew = [regex]::Replace($tNew, '(public\s+static\s+float\s+cos\s*\(\s*(?:final\s+)?double\s+(\w+)\s*\)\s*\{)', "`$1`n        if (com.ikaris.core.config.IkarisConfig.fastMathTrig()) return com.ikaris.core.concurrent.IkarisNmsHooks.fastCos(`$2);", 1)
-            $tNew = [regex]::Replace($tNew, '(public\s+static\s+float\s+sin\s*\(\s*(?:final\s+)?float\s+(\w+)\s*\)\s*\{)', "`$1`n        if (com.ikaris.core.config.IkarisConfig.fastMathTrig()) return com.ikaris.core.concurrent.IkarisNmsHooks.fastSin(`$2);", 1)
-            $tNew = [regex]::Replace($tNew, '(public\s+static\s+float\s+cos\s*\(\s*(?:final\s+)?float\s+(\w+)\s*\)\s*\{)', "`$1`n        if (com.ikaris.core.config.IkarisConfig.fastMathTrig()) return com.ikaris.core.concurrent.IkarisNmsHooks.fastCos(`$2);", 1)
-            if ($tNew -ne $t) {
-                [System.IO.File]::WriteAllText($_.FullName, $tNew, $utf8NoBom)
-                Write-Host "  -> Patched Mth.java with fast trig."
-            }
-        }
-    }
 
     # GoalSelector.java: idle goal rate throttling
     Get-ChildItem -Path $srcRoots -Recurse -Filter "GoalSelector.java" | ForEach-Object {

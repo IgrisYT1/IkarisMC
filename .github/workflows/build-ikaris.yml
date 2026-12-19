@@ -108,25 +108,14 @@ jobs:
           for ms in find_files("MinecraftServer.java"):
               t = ms.read_text(encoding="utf-8")
               if "IkarisServerHooks.onServerTick" not in t:
-                  t = re.sub(r'((?:public|protected)\s+void\s+tickServer\s*\([^)]*\)\s*\{)', r'\1\n        com.ikaris.core.IkarisServerHooks.onServerTick();', t, count=1)
+                  t = re.sub(r'((?:public|protected)\s+void\s+tickServer\s*\([^)]*\)[^{]*\{)', r'\1\n        com.ikaris.core.IkarisServerHooks.onServerTick();', t, count=1)
               if "IkarisServerHooks.onServerStarted" not in t:
                   t = re.sub(r'(this\.server\.getPluginManager\(\)\.callEvent\(new\s+org\.bukkit\.event\.server\.ServerLoadEvent)', r'com.ikaris.core.IkarisServerHooks.onServerStarted();\n        \1', t, count=1)
               if "IkarisServerHooks.onServerShutdown" not in t:
-                  t = re.sub(r'((?:public|protected)\s+void\s+stopServer\s*\([^)]*\)\s*\{)', r'\1\n        com.ikaris.core.IkarisServerHooks.onServerShutdown();', t, count=1)
+                  t = re.sub(r'((?:public|protected)\s+void\s+stopServer\s*\([^)]*\)[^{]*\{)', r'\1\n        com.ikaris.core.IkarisServerHooks.onServerShutdown();', t, count=1)
               t = re.sub(r'(public\s+String\s+getServerModName\s*\(\s*\)\s*\{[^}]*return\s+)"[^"]+";', r'\1"IkarisMC";', t, count=1)
               ms.write_text(t, encoding="utf-8")
               print("Patched MinecraftServer.java")
-
-          for mth in find_files("Mth.java"):
-              t = mth.read_text(encoding="utf-8")
-              if "IkarisNmsHooks" not in t:
-                  t_new = re.sub(r'(public\s+static\s+float\s+sin\s*\(\s*(?:final\s+)?double\s+(\w+)\s*\)\s*\{)', r'\1\n        if (com.ikaris.core.config.IkarisConfig.fastMathTrig()) return com.ikaris.core.concurrent.IkarisNmsHooks.fastSin(\2);', t, count=1)
-                  t_new = re.sub(r'(public\s+static\s+float\s+cos\s*\(\s*(?:final\s+)?double\s+(\w+)\s*\)\s*\{)', r'\1\n        if (com.ikaris.core.config.IkarisConfig.fastMathTrig()) return com.ikaris.core.concurrent.IkarisNmsHooks.fastCos(\2);', t_new, count=1)
-                  t_new = re.sub(r'(public\s+static\s+float\s+sin\s*\(\s*(?:final\s+)?float\s+(\w+)\s*\)\s*\{)', r'\1\n        if (com.ikaris.core.config.IkarisConfig.fastMathTrig()) return com.ikaris.core.concurrent.IkarisNmsHooks.fastSin(\2);', t_new, count=1)
-                  t_new = re.sub(r'(public\s+static\s+float\s+cos\s*\(\s*(?:final\s+)?float\s+(\w+)\s*\)\s*\{)', r'\1\n        if (com.ikaris.core.config.IkarisConfig.fastMathTrig()) return com.ikaris.core.concurrent.IkarisNmsHooks.fastCos(\2);', t_new, count=1)
-                  if t_new != t:
-                      mth.write_text(t_new, encoding="utf-8")
-                      print("Patched Mth.java with fast trig.")
 
           for gs in find_files("GoalSelector.java"):
               t = gs.read_text(encoding="utf-8")

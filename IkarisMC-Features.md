@@ -80,7 +80,7 @@
 
 * **`lag-guard.enabled`** *(default: `true`)* — Master toggle for emergency spike protection.
 
-* **`lag-guard.hopper-throttle`** *(default: `true`)* — Throttles hopper transfers when MSPT exceeds `mspt-threshold + 10ms`.
+* **`lag-guard.hopper-throttle`** *(default: `false`)* — Opt-in: throttles hopper transfers when MSPT exceeds `mspt-threshold + 10ms` (`false` by default for zero farm nerfs).
 
 * **`lag-guard.max-mobs-per-chunk`** *(default: `32`)* — Max unnamed, non-persistent mobs per chunk before cleanup triggers above threshold.
 
@@ -88,7 +88,7 @@
 
 * **`lag-guard.mspt-threshold`** *(default: `45.0`)* — MSPT threshold before Lag Guard protections activate.
 
-* **`lag-guard.redstone-throttle`** *(default: `true`)* — Adds cooldowns to rapid redstone clocks during MSPT spikes.
+* **`lag-guard.redstone-throttle`** *(default: `false`)* — Opt-in: adds cooldowns to rapid redstone clocks during MSPT spikes (`false` by default for zero farm nerfs).
 
 ## 5. Audit & Diagnostic Logging (`logging.*`)
 
@@ -146,7 +146,7 @@
 
 * **`performance.fast-distance-fma`** *(default: `true`)* — Uses `Math.fma` & `Math.sqrt` in `Entity` `distanceTo`/`distanceToSqr` for faster CPU pipelining.
 
-* **`performance.fast-math-trig`** *(default: `true`)* — Uses a 4096-entry lookup table for `Mth.sin`/`Mth.cos` in entity & fluid math.
+* **`performance.fast-math-trig`** *(default: `true`)* — Retained for config compatibility; preserves vanilla's 65,536-entry `Mth` trig table for full accuracy.
 
 * **`performance.fast-random`** *(default: `true`)* — Uses lock-free `ThreadLocalRandom` for non-seeded visual & AI rolls.
 

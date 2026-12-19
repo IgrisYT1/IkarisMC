@@ -10,8 +10,8 @@ IkarisMC is a **Leaf `ver/26.3`** (Java 25, Paperweight) Minecraft server fork b
 - **Zero-Farm-Nerf AI Optimizer:** `entity-activation-range`, `dense-mob-ai-cap-per-chunk`, `villager-box-ai-pause` (pauses pathfinding in 1×1 stalls while keeping trades/restocking active), `stuck-mob-ai-backoff`, and idle `GoalSelector` throttling.
 - **Adaptive View & Simulation Distance:** Dynamically scales view (`6`–`12`) and simulation (`4`–`10`) distance during MSPT spikes and restores them smoothly.
 - **Auto-Scaling Thread Pools:** Configurable `worker-threads`, `chunk-threads`, and `pathfinding-threads` (`0` = auto-scale from CPU cores, or manual override), plus Java 25 virtual threads (`ikaris-io-*`) for non-blocking I/O.
-- **Fast Math & O(1) Map Rendering:** 4096-entry `Mth.sin`/`cos` lookup table (`fast-math-trig`) and 32,768-entry `MapPalette` RGB555 lookup table (`simd-map-rendering`).
-- **Lag Guard & World-Save Smoothing:** Emergency MSPT protection (`hopper-throttle`, `redstone-throttle`, `mob-cap-cleanup` for excess unnamed mobs above `max-mobs-per-chunk`) and 1.5s scan pauses during world saves.
+- **O(1) Map Rendering:** 32,768-entry `MapPalette` RGB555 lookup table (`simd-map-rendering`), while preserving vanilla's 65,536-entry `Mth` trig accuracy.
+- **Lag Guard & World-Save Smoothing:** Emergency MSPT protection (`mob-cap-cleanup` for excess unnamed mobs above `max-mobs-per-chunk`, plus opt-in `hopper-throttle` & `redstone-throttle` off by default) and 1.5s scan pauses during world saves.
 - **Pre-Crash Emergency Save:** Watchdog monitors main-thread stalls (`watchdog-stall-ms: 5000`); on severe freezes (`emergency-save-stall-ms: 25000`), logs crash diagnostics, sends a Discord alert, and queues `Bukkit.savePlayers()`.
 - **Scheduled Auto-Restart (`auto-restart-hours`):** Optional `0`–`168`h timer (`0` = off) with a 30-minute yellow-to-red BossBar + chat countdown, safe world/player save, and Discord restart notice.
 
