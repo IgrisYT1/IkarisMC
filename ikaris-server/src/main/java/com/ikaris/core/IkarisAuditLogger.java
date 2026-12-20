@@ -27,8 +27,13 @@ import java.time.LocalDateTime;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Asynchronous categorized file logger:
@@ -43,6 +48,10 @@ public final class IkarisAuditLogger implements Listener {
     private static final IkarisAuditLogger INSTANCE = new IkarisAuditLogger();
     private static final Path ALL_PLAYERS_FILE = Path.of("players", "players-names.txt");
     private static final Set<String> KNOWN_PLAYERS = ConcurrentHashMap.newKeySet();
+    /** Per-file line buffers: lines stay in order and each file is opened once per flush instead of once per line. */
+    private static final Map<Path, ConcurrentLinkedQueue<String>> BUFFERS = new ConcurrentHashMap<>();
+    private static final AtomicBoolean FLUSHER_STARTED = new AtomicBoolean(false);
+    private static final int MAX_BUFFERED_LINES = 20_000;
 
     private IkarisAuditLogger() {}
 
@@ -132,7 +141,7 @@ public final class IkarisAuditLogger implements Listener {
         logCategoryAndGeneral("players.log", "PLAYER", msg);
         logPlayer(p.getName(), msg);
         if (KNOWN_PLAYERS.add(p.getName())) {
-            IkarisExecutors.runIo(() -> appendLine(ALL_PLAYERS_FILE, p.getName() + System.lineSeparator()));
+            appendLine(ALL_PLAYERS_FILE, p.getName() + System.lineSeparator());
         }
     }
 
@@ -181,7 +190,7 @@ public final class IkarisAuditLogger implements Listener {
     public static void logGeneral(String msg) {
         if (!IkarisConfig.auditEnabled() || msg == null) return;
         String line = "[" + LocalDateTime.now().format(TS_FMT) + "] " + msg + System.lineSeparator();
-        IkarisExecutors.runIo(() -> appendLine(Path.of("logs", "general.log"), line));
+        appendLine(Path.of("logs", "general.log"), line);
     }
 
     public static void logCategoryAndGeneral(String fileName, String tag, String msg) {
@@ -189,24 +198,45 @@ public final class IkarisAuditLogger implements Listener {
         String ts = "[" + LocalDateTime.now().format(TS_FMT) + "] ";
         String line = ts + msg + System.lineSeparator();
         String generalLine = ts + "[" + tag + "] " + msg + System.lineSeparator();
-        IkarisExecutors.runIo(() -> {
-            appendLine(Path.of("logs", fileName), line);
-            appendLine(Path.of("logs", "general.log"), generalLine);
-        });
+        appendLine(Path.of("logs", fileName), line);
+        appendLine(Path.of("logs", "general.log"), generalLine);
     }
 
     private static void logPlayer(String playerName, String msg) {
         if (!IkarisConfig.auditEnabled() || !IkarisConfig.auditPlayerLogs()) return;
         String safeName = playerName.replaceAll("[^a-zA-Z0-9_.-]", "_");
         String line = "[" + LocalDateTime.now().format(TS_FMT) + "] " + msg + System.lineSeparator();
-        IkarisExecutors.runIo(() -> appendLine(Path.of("logs", "players", safeName + ".log"), line));
+        appendLine(Path.of("logs", "players", safeName + ".log"), line);
     }
 
     private static void appendLine(Path p, String line) {
-        try {
-            Files.createDirectories(p.getParent());
-            Files.writeString(p, line, StandardCharsets.UTF_8,
-                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-        } catch (Exception ignored) {}
+        ConcurrentLinkedQueue<String> queue = BUFFERS.computeIfAbsent(p, k -> new ConcurrentLinkedQueue<>());
+        if (queue.size() < MAX_BUFFERED_LINES) queue.add(line); // drop instead of growing without bound
+        if (FLUSHER_STARTED.compareAndSet(false, true)) {
+            IkarisExecutors.scheduledPool().scheduleWithFixedDelay(() -> {
+                try {
+                    flush();
+                } catch (Throwable ignored) {
+                }
+            }, 2, 2, TimeUnit.SECONDS);
+        }
+    }
+
+    /** Writes every buffered line. Also called on shutdown so no log line is lost. */
+    public static synchronized void flush() {
+        for (Map.Entry<Path, ConcurrentLinkedQueue<String>> entry : BUFFERS.entrySet()) {
+            ConcurrentLinkedQueue<String> queue = entry.getValue();
+            if (queue.isEmpty()) continue;
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = queue.poll()) != null) sb.append(line);
+            try {
+                Path p = entry.getKey();
+                Files.createDirectories(p.getParent());
+                Files.writeString(p, sb.toString(), StandardCharsets.UTF_8,
+                        StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            } catch (Exception ignored) {
+            }
+        }
     }
 }

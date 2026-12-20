@@ -10,8 +10,8 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 Write-Host "[1/6] Checking Java 25 and Git..."
 $javaVer = cmd /c "java -version 2>&1" | Out-String
-if ($javaVer -notmatch '25') {
-    Write-Warning "Java 25 is required for Leaf 26.3. Current: $javaVer"
+if ($LASTEXITCODE -ne 0 -or $javaVer -notmatch 'version "25[.+"-]') {
+    throw "Java 25 is required for Leaf 26.3. Current: $javaVer"
 }
 
 if ($CleanUpstream -and (Test-Path $UpstreamDir)) {
@@ -30,7 +30,16 @@ if (-not (Test-Path $UpstreamDir)) {
 Push-Location $UpstreamDir
 try {
     Write-Host "[3/6] Applying Leaf patches (first run downloads MC 26.3 assets)..."
-    ./gradlew applyAllPatches --stacktrace --no-daemon --no-configuration-cache
+    $oldName = $env:GIT_COMMITTER_NAME
+    $oldEmail = $env:GIT_COMMITTER_EMAIL
+    try {
+        if (!$oldName) { $env:GIT_COMMITTER_NAME = 'IkarisMC Builder' }
+        if (!$oldEmail) { $env:GIT_COMMITTER_EMAIL = 'builder@example.invalid' }
+        ./gradlew applyAllPatches --stacktrace --no-daemon --no-configuration-cache
+    } finally {
+        $env:GIT_COMMITTER_NAME = $oldName
+        $env:GIT_COMMITTER_EMAIL = $oldEmail
+    }
     if ($LASTEXITCODE -ne 0) { throw "applyAllPatches failed!" }
 
     Write-Host "[4/6] Installing IkarisMC sources, API, logo, and hooks..."
@@ -101,10 +110,10 @@ try {
         }
     }
 
-    # DedicatedServer.java: onServerStarted
+    # DedicatedServer.java: check integrity once during initialization.
     Get-ChildItem -Path $srcRoots -Recurse -Filter "DedicatedServer.java" | ForEach-Object {
         $t = [System.IO.File]::ReadAllText($_.FullName)
-        if ($t -notmatch "IkarisServerHooks\.onServerStarted") {
+        if ($t -notmatch "IkarisBrand\.verifyIntegrity") {
             $t = [regex]::Replace($t, '((?:public|protected)\s+boolean\s+initServer\s*\([^)]*\)[^{]*\{)', "`$1`n        com.ikaris.core.IkarisBrand.verifyIntegrity();", 1)
         }
         [System.IO.File]::WriteAllText($_.FullName, $t, $utf8NoBom)
@@ -202,13 +211,14 @@ try {
     if (-not $apiJar) {
         throw "No publishable Leaf API JAR was produced in $apiLibDir."
     }
-    Copy-Item -Force $apiJar.FullName "../dist/ikaris-api-1.1.3.jar"
+    Copy-Item -Force $apiJar.FullName "../dist/ikaris-api-1.1.7.jar"
+    if (Test-Path (Join-Path $Root "launch")) { Copy-Item -Recurse -Force (Join-Path $Root "launch/*") "../dist/" }
 
     $serverOutput = Join-Path $Root "dist/ikaris-server.jar"
-    $apiOutput = Join-Path $Root "dist/ikaris-api-1.1.3.jar"
+    $apiOutput = Join-Path $Root "dist/ikaris-api-1.1.7.jar"
     if (-not (Test-Path $serverOutput) -or (Get-Item $serverOutput).Length -le 0) { throw "Server JAR output is missing or empty." }
     if (-not (Test-Path $apiOutput) -or (Get-Item $apiOutput).Length -le 0) { throw "API JAR output is missing or empty." }
-    Write-Host "Done! Built ..\dist\ikaris-server.jar and ..\dist\ikaris-api-1.1.3.jar (Leaf 26.3 + IkarisMC)" -ForegroundColor Green
+    Write-Host "Done! Built ..\dist\ikaris-server.jar and ..\dist\ikaris-api-1.1.7.jar (Leaf 26.3 + IkarisMC)" -ForegroundColor Green
 } finally {
     Pop-Location
 }

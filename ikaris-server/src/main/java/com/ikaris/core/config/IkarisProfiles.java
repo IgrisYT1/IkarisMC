@@ -1,0 +1,261 @@
+package com.ikaris.core.config;
+
+import com.ikaris.core.concurrent.IkarisCpuBudgetManager;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Hardware profiles (performance.profile in ikaris/ikaris.yml).
+ *
+ * A profile is a small, tested set of server YAML values that trade invisible work
+ * (far-away mob AI, distant tracking, burst chunk saves, merge radii) for tick time.
+ * It deliberately does NOT touch vanilla mob caps, spawner rules, hopper speed, redstone,
+ * collision/cramming rules or any Bukkit/Paper API, so farms and plugins behave the same.
+ *
+ * Every key written here was verified against the Leaf ver/26.3 and Paper sources.
+ *
+ * The values are applied once per profile change (tracked in ikaris/.profile-applied) so
+ * administrators can freely edit the YAML files afterwards. Upstream YAML is read at
+ * boot, so a profile change takes effect after the next restart.
+ */
+public final class IkarisProfiles {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(IkarisProfiles.class);
+    private static final Path MARKER = Path.of("ikaris", ".profile-applied");
+    private static final long GIB = 1024L * 1024L * 1024L;
+
+    public enum Tier {
+        LOW_END("low-end"),
+        BALANCED("balanced"),
+        HIGH_END("high-end");
+
+        private final String id;
+        Tier(String id) { this.id = id; }
+        public String id() { return id; }
+    }
+
+    private IkarisProfiles() {}
+
+    /** Resolves the effective tier, or null for "custom" (profile management disabled). */
+    public static Tier resolve(String requested) {
+        String r = requested == null ? "auto" : requested.trim().toLowerCase(Locale.ROOT);
+        switch (r) {
+            case "low-end", "low", "lowend" -> { return Tier.LOW_END; }
+            case "balanced", "medium" -> { return Tier.BALANCED; }
+            case "high-end", "high", "highend" -> { return Tier.HIGH_END; }
+            case "custom", "off", "none" -> { return null; }
+            default -> { return detect(); }
+        }
+    }
+
+    /** auto: decided by the container-aware CPU budget and the JVM max heap. */
+    public static Tier detect() {
+        int cpus = IkarisCpuBudgetManager.availableProcessors();
+        long heap = Runtime.getRuntime().maxMemory();
+        if (cpus <= 2 || heap <= 3L * GIB) return Tier.LOW_END;
+        if (cpus <= 4 || heap <= 8L * GIB) return Tier.BALANCED;
+        return Tier.HIGH_END;
+    }
+
+    /** Called once per boot, after IkarisConfig.load(). Returns true if files were changed. */
+    public static synchronized boolean applyIfNeeded() {
+        Tier tier = resolve(IkarisConfig.performanceProfile());
+        if (tier == null) {
+            LOGGER.info("Performance profile: custom (no managed server YAML values).");
+            return false;
+        }
+        LOGGER.info("Performance profile: {} ({} CPUs, {} MB max heap).", tier.id(),
+                IkarisCpuBudgetManager.availableProcessors(), Runtime.getRuntime().maxMemory() / (1024L * 1024L));
+
+        String applied = readMarker();
+        if (tier.id().equals(applied)) return false;
+
+        // Upstream files are generated before this hook runs; if any is missing, retry on the next boot.
+        File bukkit = new File("bukkit.yml");
+        File spigot = new File("spigot.yml");
+        File leaf = new File("config", "leaf-global.yml");
+        File paperWorld = new File("config", "paper-world-defaults.yml");
+        File paperGlobal = new File("config", "paper-global.yml");
+        if (!spigot.exists() || !leaf.exists() || !paperWorld.exists() || !paperGlobal.exists()) {
+            LOGGER.info("Performance profile {} will be applied once the server YAML files exist.", tier.id());
+            return false;
+        }
+
+        boolean changed = false;
+        changed |= apply(leaf, leafValues(tier));
+        changed |= apply(paperWorld, paperWorldValues(tier));
+        changed |= apply(paperGlobal, paperGlobalValues(tier));
+        changed |= apply(spigot, spigotValues(tier));
+        boolean ikarisChanged = apply(new File("ikaris", "ikaris.yml"), ikarisValues(tier));
+        writeMarker(tier.id());
+
+        if (ikarisChanged) IkarisConfig.load();
+        if (changed || ikarisChanged) {
+            LOGGER.warn("Applied the '{}' performance profile to the server YAML files. "
+                    + "Restart the server once for every value to take effect. "
+                    + "Set performance.profile: custom in ikaris/ikaris.yml to manage the files yourself.", tier.id());
+        }
+        return changed || ikarisChanged;
+    }
+
+    // ---- value sets (all keys verified against Leaf ver/26.3 and Paper) -------------------------------
+
+    private static Map<String, Object> ikarisValues(Tier tier) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        switch (tier) {
+            case LOW_END -> {
+                m.put("performance.adaptive-distance.max-view-distance", 8);
+                m.put("performance.adaptive-distance.max-simulation-distance", 6);
+                m.put("performance.adaptive-distance.min-view-distance", 4);
+                m.put("performance.adaptive-distance.min-simulation-distance", 3);
+                m.put("performance.adaptive-distance.degrade-mspt", 35.0);
+                m.put("performance.adaptive-distance.view-degrade-mspt", 43.0);
+                m.put("performance.adaptive-distance.recover-mspt", 27.0);
+            }
+            case BALANCED -> {
+                m.put("performance.adaptive-distance.max-view-distance", 10);
+                m.put("performance.adaptive-distance.max-simulation-distance", 8);
+                m.put("performance.adaptive-distance.min-view-distance", 5);
+                m.put("performance.adaptive-distance.min-simulation-distance", 4);
+                m.put("performance.adaptive-distance.degrade-mspt", 38.0);
+                m.put("performance.adaptive-distance.view-degrade-mspt", 45.0);
+                m.put("performance.adaptive-distance.recover-mspt", 29.0);
+            }
+            case HIGH_END -> {
+                m.put("performance.adaptive-distance.max-view-distance", 12);
+                m.put("performance.adaptive-distance.max-simulation-distance", 10);
+                m.put("performance.adaptive-distance.min-view-distance", 6);
+                m.put("performance.adaptive-distance.min-simulation-distance", 4);
+                m.put("performance.adaptive-distance.degrade-mspt", 40.0);
+                m.put("performance.adaptive-distance.view-degrade-mspt", 47.0);
+                m.put("performance.adaptive-distance.recover-mspt", 30.0);
+            }
+        }
+        return m;
+    }
+
+    /** config/leaf-global.yml. Paths follow Leaf's ConfigCategory: async.*, performance.*, ... */
+    private static Map<String, Object> leafValues(Tier tier) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        // Safe on every tier: all of these are behaviour-preserving in Leaf's own documentation.
+        m.put("performance.dab.enabled", true);
+        m.put("performance.sleeping-block-entity", true);
+        m.put("performance.optimize-block-entities", true);
+        m.put("performance.optimize-player-movement", true);
+        m.put("performance.enable-cached-minecraft-to-bukkit-entitytype-convert", true);
+        m.put("performance.optimized-powered-rails", true);
+        if (tier != Tier.HIGH_END) {
+            // Skips natural spawn attempts only in chunks that keep failing; does not change mob caps.
+            m.put("performance.throttle-mob-spawning.enabled", true);
+        }
+        if (tier == Tier.LOW_END) {
+            m.put("performance.dab.start-distance", 10.0);
+        }
+        return m;
+    }
+
+    /** config/paper-world-defaults.yml */
+    private static Map<String, Object> paperWorldValues(Tier tier) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("environment.optimize-explosions", true);
+        // Smaller autosave bursts remove the periodic tick spikes seen on slow disks / few cores.
+        m.put("chunks.max-auto-save-chunks-per-tick", tier == Tier.LOW_END ? 6 : tier == Tier.BALANCED ? 12 : 24);
+        return m;
+    }
+
+    /** config/paper-global.yml */
+    private static Map<String, Object> paperGlobalValues(Tier tier) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        if (tier == Tier.LOW_END) m.put("misc.max-joins-per-tick", 2); // avoids join-storm spikes
+        else if (tier == Tier.BALANCED) m.put("misc.max-joins-per-tick", 3);
+        return m;
+    }
+
+    /** spigot.yml, world-settings.default.*  (does not touch redstone, hoppers, mob caps or growth) */
+    private static Map<String, Object> spigotValues(Tier tier) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        String d = "world-settings.default.";
+        switch (tier) {
+            case LOW_END -> {
+                m.put(d + "merge-radius.item", 3.5);
+                m.put(d + "merge-radius.exp", 4.0);
+                m.put(d + "entity-activation-range.animals", 16);
+                m.put(d + "entity-activation-range.monsters", 24);
+                m.put(d + "entity-activation-range.raiders", 32);
+                m.put(d + "entity-activation-range.flying-monsters", 24);
+                m.put(d + "entity-activation-range.villagers", 24);
+                m.put(d + "entity-tracking-range.animals", 32);
+                m.put(d + "entity-tracking-range.monsters", 40);
+                m.put(d + "entity-tracking-range.misc", 24);
+                m.put(d + "entity-tracking-range.other", 48);
+            }
+            case BALANCED -> {
+                m.put(d + "merge-radius.item", 3.0);
+                m.put(d + "merge-radius.exp", 3.5);
+                m.put(d + "entity-activation-range.animals", 24);
+                m.put(d + "entity-activation-range.monsters", 28);
+                m.put(d + "entity-tracking-range.animals", 40);
+                m.put(d + "entity-tracking-range.other", 56);
+            }
+            case HIGH_END -> { /* upstream defaults */ }
+        }
+        return m;
+    }
+
+    // ---- helpers ---------------------------------------------------------------------------------
+
+    private static boolean apply(File file, Map<String, Object> values) {
+        if (values.isEmpty() || !file.exists()) return false;
+        try {
+            YamlConfiguration cfg = YamlConfiguration.loadConfiguration(file);
+            boolean changed = false;
+            for (Map.Entry<String, Object> e : values.entrySet()) {
+                Object current = cfg.get(e.getKey());
+                if (!sameValue(current, e.getValue())) {
+                    cfg.set(e.getKey(), e.getValue());
+                    changed = true;
+                }
+            }
+            if (changed) {
+                cfg.save(file);
+                LOGGER.info("Profile values written to {}", file.getPath());
+            }
+            return changed;
+        } catch (IOException | RuntimeException ex) {
+            LOGGER.warn("Could not apply profile values to {}: {}", file.getPath(), ex.getMessage());
+            return false;
+        }
+    }
+
+    private static boolean sameValue(Object current, Object wanted) {
+        if (current == null) return false;
+        if (current instanceof Number a && wanted instanceof Number b) return a.doubleValue() == b.doubleValue();
+        return current.equals(wanted);
+    }
+
+    private static String readMarker() {
+        try {
+            return Files.exists(MARKER) ? Files.readString(MARKER, StandardCharsets.UTF_8).trim() : "";
+        } catch (IOException ex) {
+            return "";
+        }
+    }
+
+    private static void writeMarker(String id) {
+        try {
+            Files.createDirectories(MARKER.getParent());
+            Files.writeString(MARKER, id, StandardCharsets.UTF_8);
+        } catch (IOException ignored) {
+        }
+    }
+}

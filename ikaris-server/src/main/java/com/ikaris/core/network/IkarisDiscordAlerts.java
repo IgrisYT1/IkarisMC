@@ -32,12 +32,20 @@ public final class IkarisDiscordAlerts {
         sendToUrl(IkarisConfig.discordWebhookUrl(), alertKey, title, message, colorRgb);
     }
 
+    /** Sends to the dedicated webhook if set, otherwise to the main webhook when Discord alerts are enabled. */
+    public static void sendWithFallback(String dedicatedUrl, String alertKey, String title, String message, int colorRgb) {
+        boolean hasDedicated = dedicatedUrl != null && !dedicatedUrl.isBlank();
+        if (!hasDedicated && !IkarisConfig.discordWebhookEnabled()) return;
+        sendToUrl(hasDedicated ? dedicatedUrl : IkarisConfig.discordWebhookUrl(), alertKey, title, message, colorRgb);
+    }
+
     public static void sendToUrl(String url, String alertKey, String title, String message, int colorRgb) {
         if (url == null || url.isBlank() || !url.startsWith("https://")) return;
 
         long now = System.currentTimeMillis();
         Long prev = LAST_SENT.get(alertKey);
         if (prev != null && (now - prev) < COOLDOWN_MS) return;
+        if (LAST_SENT.size() > 512) LAST_SENT.entrySet().removeIf(e -> (now - e.getValue()) >= COOLDOWN_MS);
         LAST_SENT.put(alertKey, now);
 
         String payload = "{\"username\":\"IkarisMC Alerts\",\"embeds\":[{\"title\":\""
@@ -51,7 +59,7 @@ public final class IkarisDiscordAlerts {
                 HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                         .timeout(Duration.ofSeconds(10))
                         .header("Content-Type", "application/json")
-                        .header("User-Agent", "IkarisMC/1.1.3")
+                        .header("User-Agent", "IkarisMC/1.1.7")
                         .POST(HttpRequest.BodyPublishers.ofString(payload))
                         .build();
                 HttpResponse<Void> resp = CLIENT.send(req, HttpResponse.BodyHandlers.discarding());

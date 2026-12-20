@@ -6,12 +6,10 @@ import com.ikaris.core.config.IkarisConfig;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
-import org.bukkit.event.Cancellable;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
-import org.bukkit.event.server.ServerListPingEvent;
 import org.bukkit.plugin.Plugin;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,7 +48,6 @@ public final class IkarisNetworkManager implements Listener {
     private static final String PLAYIT_URL = "https://github.com/playit-cloud/playit-minecraft-plugin/releases/latest/download/playit-minecraft-plugin.jar";
     private static final AtomicBoolean PLAYIT_DOWNLOADING = new AtomicBoolean(false);
     private static final Map<InetAddress, long[]> LOGIN_WINDOW = new ConcurrentHashMap<>();
-    private static final Map<InetAddress, long[]> PING_WINDOW = new ConcurrentHashMap<>();
 
     private static volatile String upnpControlUrl = null;
     private static volatile String upnpServiceType = null;
@@ -93,14 +90,6 @@ public final class IkarisNetworkManager implements Listener {
         }
     }
 
-    @EventHandler(priority = EventPriority.LOWEST)
-    public void onServerPing(ServerListPingEvent event) {
-        if (!IkarisConfig.connectionThrottlePerIp()) return;
-        if (isRateLimited(PING_WINDOW, event.getAddress()) && event instanceof Cancellable c) {
-            c.setCancelled(true);
-        }
-    }
-
     private static boolean isRateLimited(Map<InetAddress, long[]> window, InetAddress addr) {
         if (addr == null || addr.isLoopbackAddress()) return false;
         long now = System.currentTimeMillis();
@@ -135,7 +124,7 @@ public final class IkarisNetworkManager implements Listener {
                         .build();
                 HttpRequest req = HttpRequest.newBuilder(URI.create(PLAYIT_URL))
                         .timeout(Duration.ofSeconds(30))
-                        .header("User-Agent", "IkarisMC/1.1.3")
+                        .header("User-Agent", "IkarisMC/1.1.7")
                         .GET()
                         .build();
                 HttpResponse<Path> resp = client.send(req, HttpResponse.BodyHandlers.ofFile(tmp));
@@ -175,7 +164,10 @@ public final class IkarisNetworkManager implements Listener {
         try {
             int port = Bukkit.getPort() > 0 ? Bukkit.getPort() : 25565;
             String location = discoverGatewayLocation();
-            if (location == null) return;
+            if (location == null) {
+                LOGGER.info("[IkarisMC UPnP] No UPnP router answered. Forward the port on your router manually.");
+                return;
+            }
 
             String desc = httpGet(location);
             String[] serviceInfo = parseControlUrl(location, desc);
@@ -183,7 +175,7 @@ public final class IkarisNetworkManager implements Listener {
 
             String controlUrl = serviceInfo[0];
             String serviceType = serviceInfo[1];
-            String localIp = InetAddress.getLocalHost().getHostAddress();
+            String localIp = lanAddressFor(location);
 
             String addBody = "<u:AddPortMapping xmlns:u=\"" + serviceType + "\">"
                     + "<NewRemoteHost></NewRemoteHost>"
@@ -206,7 +198,20 @@ public final class IkarisNetworkManager implements Listener {
             Matcher m = Pattern.compile("<NewExternalIPAddress>([^<]+)</NewExternalIPAddress>").matcher(ipResp);
             String extIp = m.find() ? m.group(1).trim() : "PublicIP";
             LOGGER.info("[IkarisMC UPnP] Opened port {} on router. Friends can join via: {}:{}", port, extIp, port);
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            LOGGER.info("[IkarisMC UPnP] Could not open a port automatically ({}). Forward the port on your router manually.", t.getMessage());
+        }
+    }
+
+    /** The LAN address that routes towards the gateway (InetAddress.getLocalHost() often returns 127.0.1.1). */
+    private static String lanAddressFor(String gatewayLocation) throws Exception {
+        String host = URI.create(gatewayLocation).getHost();
+        try (DatagramSocket s = new DatagramSocket()) {
+            s.connect(InetAddress.getByName(host), 1900);
+            String addr = s.getLocalAddress().getHostAddress();
+            if (addr != null && !addr.startsWith("0.") && !addr.startsWith("127.")) return addr;
+        }
+        return InetAddress.getLocalHost().getHostAddress();
     }
 
     private static String discoverGatewayLocation() {

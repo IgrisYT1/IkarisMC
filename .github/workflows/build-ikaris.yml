@@ -101,7 +101,7 @@ jobs:
 
           for ds in find_files("DedicatedServer.java"):
               t = ds.read_text(encoding="utf-8")
-              if "IkarisServerHooks.onServerStarted" not in t:
+              if "IkarisBrand.verifyIntegrity" not in t:
                   t = re.sub(r'((?:public|protected)\s+boolean\s+initServer\s*\([^)]*\)[^{]*\{)', r'\1\n        com.ikaris.core.IkarisBrand.verifyIntegrity();', t, count=1)
               ds.write_text(t, encoding="utf-8")
               print("Patched DedicatedServer.java")
@@ -172,15 +172,16 @@ jobs:
 
           API_JAR="$(find leaf-api/build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*sources*' ! -name '*javadoc*' -printf '%s %p\n' 2>/dev/null | sort -nr | head -n1 | cut -d' ' -f2- || true)"
           if [[ -n "$API_JAR" && -f "$API_JAR" ]]; then
-            cp "$API_JAR" ../dist/ikaris-api-1.1.3.jar
+            cp "$API_JAR" ../dist/ikaris-api-1.1.7.jar
           else
             echo "ERROR: No publishable leaf-api JAR was produced." >&2
             find leaf-api/build/libs -maxdepth 1 -type f -printf '%p (%s bytes)\n' || true
             exit 1
           fi
 
+          if [ -d "$GITHUB_WORKSPACE/launch" ]; then cp "$GITHUB_WORKSPACE"/launch/* ../dist/; fi
           test -s ../dist/ikaris-server.jar
-          test -s ../dist/ikaris-api-1.1.3.jar
+          test -s ../dist/ikaris-api-1.1.7.jar
           echo "Build outputs:"
           ls -lh ../dist/
 

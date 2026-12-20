@@ -16,6 +16,7 @@ import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.CreatureSpawnEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.Plugin;
 
 import java.nio.charset.StandardCharsets;
@@ -26,6 +27,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Alt-account / ban-evader IP cluster detector and new-player grief early-warning system.
@@ -38,6 +41,9 @@ public final class IkarisSecurityMonitor implements Listener {
     private static final Map<String, Set<String>> IP_TO_PLAYERS = new ConcurrentHashMap<>();
     private static final Map<String, Set<String>> PLAYER_TO_IPS = new ConcurrentHashMap<>();
     private static final Map<UUID, long[]> TNT_BURST = new ConcurrentHashMap<>();
+    private static final Object SAVE_LOCK = new Object();
+    private static final Pattern ENTRY = Pattern.compile("^\\s*\"([^\"]+)\"\\s*:\\s*\\[(.*)]\\s*,?\\s*$");
+    private static final Pattern QUOTED = Pattern.compile("\"([^\"]*)\"");
 
     private IkarisSecurityMonitor() {}
 
@@ -81,6 +87,11 @@ public final class IkarisSecurityMonitor implements Listener {
         if (ipAdded || playerAdded) {
             saveIpHistoryAsync();
         }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onQuit(PlayerQuitEvent event) {
+        TNT_BURST.remove(event.getPlayer().getUniqueId());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -166,21 +177,18 @@ public final class IkarisSecurityMonitor implements Listener {
             if (!Files.exists(IP_HISTORY_FILE)) return;
             String raw = Files.readString(IP_HISTORY_FILE, StandardCharsets.UTF_8).trim();
             if (raw.length() < 2) return;
-            // Simple line-per-entry or JSON-like parsing without external deps
+            // One entry per line: "key": ["a", "b"]. Quoted parsing keeps IPv6 addresses (which contain ':') intact.
             for (String line : raw.split("\\R")) {
-                String t = line.trim().replaceAll("[{}\",]", "");
-                int idx = t.indexOf(':');
-                if (idx <= 0) continue;
-                String ip = t.substring(0, idx).trim();
-                String rest = t.substring(idx + 1).replace("[", "").replace("]", "").trim();
-                if (ip.isEmpty() || rest.isEmpty()) continue;
+                Matcher entry = ENTRY.matcher(line);
+                if (!entry.matches()) continue;
+                String ip = entry.group(1);
                 Set<String> set = IP_TO_PLAYERS.computeIfAbsent(ip, k -> ConcurrentHashMap.newKeySet());
-                for (String n : rest.split("\\s+")) {
-                    if (!n.isBlank()) {
-                        String clean = n.trim();
-                        set.add(clean);
-                        PLAYER_TO_IPS.computeIfAbsent(clean, k -> ConcurrentHashMap.newKeySet()).add(ip);
-                    }
+                Matcher names = QUOTED.matcher(entry.group(2));
+                while (names.find()) {
+                    String clean = names.group(1).trim();
+                    if (clean.isEmpty()) continue;
+                    set.add(clean);
+                    PLAYER_TO_IPS.computeIfAbsent(clean, k -> ConcurrentHashMap.newKeySet()).add(ip);
                 }
             }
         } catch (Throwable ignored) {}
@@ -188,6 +196,7 @@ public final class IkarisSecurityMonitor implements Listener {
 
     private static void saveIpHistoryAsync() {
         com.ikaris.core.concurrent.IkarisExecutors.runIo(() -> {
+            synchronized (SAVE_LOCK) {
             try {
                 Files.createDirectories(IP_HISTORY_FILE.getParent());
                 StringBuilder sb = new StringBuilder("{\n");
@@ -206,7 +215,7 @@ public final class IkarisSecurityMonitor implements Listener {
                     sb.append("\n");
                 }
                 sb.append("}\n");
-                Files.writeString(IP_HISTORY_FILE, sb.toString(), StandardCharsets.UTF_8);
+                writeAtomic(IP_HISTORY_FILE, sb.toString());
 
                 StringBuilder psb = new StringBuilder("{\n");
                 int pi = 0;
@@ -224,8 +233,20 @@ public final class IkarisSecurityMonitor implements Listener {
                     psb.append("\n");
                 }
                 psb.append("}\n");
-                Files.writeString(PLAYER_IPS_FILE, psb.toString(), StandardCharsets.UTF_8);
+                writeAtomic(PLAYER_IPS_FILE, psb.toString());
             } catch (Throwable ignored) {}
+            }
         });
+    }
+
+    /** Writes to a temp file first so a crash or concurrent read never sees a half-written JSON file. */
+    private static void writeAtomic(Path target, String content) throws java.io.IOException {
+        Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+        Files.writeString(tmp, content, StandardCharsets.UTF_8);
+        try {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException ex) {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 }

@@ -66,7 +66,8 @@ public final class IkarisLeafBridge {
         // 1. Live system property for API-side MapPalette O(1) RGB555 LUT
         System.setProperty("ikaris.simdMapRendering", String.valueOf(IkarisConfig.simdMapRendering()));
 
-        // 2. Sync runtime static fields in Leaf's loaded config modules (safe reflection)
+        // 2. Sync runtime static fields in Leaf's loaded config modules (safe reflection).
+        //    Class and field names below were verified against Leaf ver/26.3.
         int resolvedPathThreads = IkarisCpuBudgetManager.leafPathfindingThreads();
         boolean enableAsyncPathfinding = IkarisConfig.asyncPathfinding() && resolvedPathThreads > 0;
         // Only disable AsyncMobSpawning at runtime; enabling it before reboot could hit uninitialized boot pools
@@ -74,40 +75,35 @@ public final class IkarisLeafBridge {
             setStaticBoolean("org.dreeam.leaf.config.modules.async.AsyncMobSpawning", "enabled", false);
         }
         setStaticBoolean("org.dreeam.leaf.config.modules.async.AsyncPathfinding", "enabled", enableAsyncPathfinding);
-        if (enableAsyncPathfinding) setStaticInt("org.dreeam.leaf.config.modules.async.AsyncPathfinding", "maxThreads", resolvedPathThreads);
+        if (enableAsyncPathfinding) setStaticInt("org.dreeam.leaf.config.modules.async.AsyncPathfinding", "asyncPathfindingMaxThreads", resolvedPathThreads);
         // Only enable AsyncPlayerDataSave in-memory if Leaf initialized IO_POOL at boot (prevents NPE on first boot)
         if (!IkarisConfig.asyncPlayerSave() || isStaticNonNull("org.dreeam.leaf.async.AsyncPlayerDataSaving", "IO_POOL")) {
             setStaticBoolean("org.dreeam.leaf.config.modules.async.AsyncPlayerDataSave", "enabled", IkarisConfig.asyncPlayerSave());
         }
         setStaticBoolean("org.dreeam.leaf.config.modules.async.SparklyPaperParallelWorldTicking", "enabled", IkarisConfig.experimentalParallelWorldTicking());
         setStaticBoolean("org.dreeam.leaf.config.modules.network.OptimizeNonFlushPacketSending", "enabled", IkarisConfig.experimentalOptimizeNonFlushPackets());
-        setStaticBoolean("org.dreeam.leaf.config.modules.opt.FasterRandomGenerator", "enabled", IkarisConfig.experimentalUnsafeWorldgenRng());
+        setStaticBoolean("org.dreeam.leaf.config.modules.opt.FastRNG", "enableForWorldgen", IkarisConfig.experimentalUnsafeWorldgenRng());
 
-        // 3. Sync Leaf/Gale performance toggles from ikaris.yml
+        // 3. Persist the same values to config/leaf-global.yml using Leaf's REAL key paths
+        //    (verified against Leaf ver/26.3 ConfigCategory + module sources). Earlier versions wrote to
+        //    a non-existent "opt." section, which Leaf ignored and which only polluted the file.
         Map<String, Object> leafUpdates = new LinkedHashMap<>();
         leafUpdates.put("async.async-mob-spawning.enabled", IkarisConfig.asyncMobSpawning());
         leafUpdates.put("async.async-pathfinding.enabled", enableAsyncPathfinding);
         if (enableAsyncPathfinding) leafUpdates.put("async.async-pathfinding.max-threads", resolvedPathThreads);
         leafUpdates.put("async.async-playerdata-save.enabled", IkarisConfig.asyncPlayerSave());
         leafUpdates.put("async.parallel-world-ticking.enabled", IkarisConfig.experimentalParallelWorldTicking());
-        leafUpdates.put("network.optimize-non-flush-packet-sending", IkarisConfig.experimentalOptimizeNonFlushPackets());
-        leafUpdates.put("opt.biome-light-cache", IkarisConfig.biomeLightCache());
-        leafUpdates.put("opt.dab.enabled", IkarisConfig.dabEnabled());
-        leafUpdates.put("opt.fast-block-entity-isremoved", IkarisConfig.fastBlockEntityIsRemoved());
-        leafUpdates.put("opt.fast-distance-fma", IkarisConfig.fastDistanceFma());
-        leafUpdates.put("opt.fast-random", IkarisConfig.fastRandom());
-        leafUpdates.put("opt.fast-rng.enabled", IkarisConfig.experimentalUnsafeWorldgenRng());
-        leafUpdates.put("opt.optimize-path-follow", IkarisConfig.optimizePathFollow());
-        leafUpdates.put("opt.sensor-throttling", IkarisConfig.sensorThrottling());
-        leafUpdates.put("opt.skip-empty-event-checks", IkarisConfig.skipEmptyEventChecks());
-        leafUpdates.put("opt.skip-unloaded-chunk-edge-checks", IkarisConfig.skipUnloadedChunkEdgeChecks());
-        leafUpdates.put("opt.stationary-entity-skip", IkarisConfig.stationaryEntitySkip());
-        leafUpdates.put("opt.villager-poi-cooldown", IkarisConfig.villagerPoiCooldown());
+        leafUpdates.put("network.OptimizeNonFlushPacketSending", IkarisConfig.experimentalOptimizeNonFlushPackets());
+        leafUpdates.put("performance.cache-biome.enabled", IkarisConfig.biomeLightCache());
+        leafUpdates.put("performance.dab.enabled", IkarisConfig.dabEnabled());
+        leafUpdates.put("performance.faster-random-generator.enable-for-worldgen", IkarisConfig.experimentalUnsafeWorldgenRng());
         syncYamlIfExists(new File("config", "leaf-global.yml"), leafUpdates);
 
-        Map<String, Object> galeUpdates = new LinkedHashMap<>();
-        galeUpdates.put("gameplay-mechanics.entity-ai.dynamic-activation-of-brains.enabled", IkarisConfig.dabEnabled());
-        syncYamlIfExists(new File("config", "gale-global.yml"), galeUpdates);
+        // Settings such as fast-distance-fma, sensor-throttling, stationary-entity-skip, villager-poi-cooldown,
+        // fast-block-entity-isremoved, optimize-path-follow, skip-empty-event-checks, skip-unloaded-chunk-edge-checks
+        // and fast-random do not exist in Leaf 26.3 and are intentionally no longer pushed to leaf-global.yml.
+        // Gale's separate DAB switch is no longer written either: Leaf's own DAB (performance.dab) is authoritative
+        // and writing both could double-apply activation throttling.
     }
 
     /**

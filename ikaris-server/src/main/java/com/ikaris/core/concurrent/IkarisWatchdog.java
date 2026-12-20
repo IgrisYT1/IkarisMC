@@ -32,6 +32,7 @@ public final class IkarisWatchdog {
     private static volatile long lastStallReportMs = 0L;
     private static volatile long lastEmergencySaveMs = 0L;
     private static volatile Thread mainTickThread;
+    private static volatile boolean stopped;
 
     private IkarisWatchdog() {}
 
@@ -47,10 +48,36 @@ public final class IkarisWatchdog {
     }
 
     public static void start() {
-        Thread.setDefaultUncaughtExceptionHandler((t, e) -> IkarisAuditLogger.logCrash("Uncaught exception on thread " + t.getName(), e));
+        // Chain to the previous handler instead of replacing it, so Paper/other plugins keep theirs.
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            IkarisAuditLogger.logCrash("Uncaught exception on thread " + t.getName(), e);
+            if (previous != null) previous.uncaughtException(t, e);
+        });
         lastTickMs = System.currentTimeMillis();
         IkarisExecutors.scheduledPool().scheduleAtFixedRate(() -> {
-            if (!IkarisConfig.watchdogEnabled()) return;
+            try {
+                check();
+            } catch (Throwable ignored) {
+                // An exception must never cancel the periodic watchdog task.
+            }
+        }, 4, 2, TimeUnit.SECONDS);
+    }
+
+    public static void stop() {
+        stopped = true;
+    }
+
+    private static void check() {
+        {
+            if (!IkarisConfig.watchdogEnabled() || stopped) return;
+            // No heartbeat yet: the server is still booting/loading worlds, which is not a stall.
+            if (mainTickThread == null) return;
+            // An empty server may legitimately pause ticking (pause-when-empty-seconds); not a stall either.
+            if (Bukkit.getOnlinePlayers().isEmpty()) {
+                lastTickMs = System.currentTimeMillis();
+                return;
+            }
             long now = System.currentTimeMillis();
             long elapsed = now - lastTickMs;
             long threshold = IkarisConfig.watchdogStallMs();
@@ -89,7 +116,7 @@ public final class IkarisWatchdog {
                 LOGGER.error("Main tick stalled for {} ms (>= {} ms) — triggering pre-crash emergency player save!", elapsed, emergencyMs);
                 IkarisAuditLogger.logCategoryAndGeneral("crash.log", "EMERGENCY_SAVE",
                         "Main thread stalled for " + elapsed + " ms — queuing Bukkit.savePlayers()");
-                IkarisDiscordAlerts.sendToUrl(IkarisConfig.emergencySaveDiscordWebhookUrl(),
+                IkarisDiscordAlerts.sendWithFallback(IkarisConfig.emergencySaveDiscordWebhookUrl(),
                         "emergency_save",
                         "IkarisMC Pre-Crash Emergency Save",
                         "Main server tick froze for **" + elapsed + " ms** (threshold: " + emergencyMs + " ms). Queuing `Bukkit.savePlayers()`.",
@@ -103,7 +130,7 @@ public final class IkarisWatchdog {
                     });
                 }
             }
-        }, 4, 2, TimeUnit.SECONDS);
+        }
     }
 
     public static void beat() {

@@ -82,6 +82,12 @@ public final class IkarisConfig {
 
     // Performance (A-Z)
     private static volatile boolean adaptiveDistanceEnabled = true;
+    private static volatile double adaptiveDegradeMspt = 40.0;
+    private static volatile double adaptiveViewDegradeMspt = 47.0;
+    private static volatile double adaptiveRecoverMspt = 30.0;
+    private static volatile boolean adaptiveScaleMobCaps = true;
+    private static volatile int adaptiveMobCapFloorPercent = 60;
+    private static volatile String performanceProfile = "auto";
     private static volatile int maxSimulationDistance = 10;
     private static volatile int maxViewDistance = 12;
     private static volatile int minSimulationDistance = 4;
@@ -141,14 +147,7 @@ public final class IkarisConfig {
         File file = new File(dir, "ikaris.yml");
         YamlConfiguration cfg = file.exists() ? YamlConfiguration.loadConfiguration(file) : new YamlConfiguration();
 
-        cfg.options().indent(2);
-        cfg.options().width(120);
-        cfg.options().setHeader(List.of(
-                "==========================================================",
-                "  IkarisMC Configuration (ikaris/ikaris.yml)",
-                "  Reload live with: /ikaris reload",
-                "=========================================================="
-        ));
+        applyFormat(cfg);
 
         // 1. Alerts (A-Z)
         cfg.addDefault("alerts.alt-account-discord-alerts", true);
@@ -210,7 +209,13 @@ public final class IkarisConfig {
 
 
         // 5. Performance (A-Z)
+        cfg.addDefault("performance.profile", "auto");
         cfg.addDefault("performance.adaptive-distance.enabled", true);
+        cfg.addDefault("performance.adaptive-distance.degrade-mspt", 40.0);
+        cfg.addDefault("performance.adaptive-distance.recover-mspt", 30.0);
+        cfg.addDefault("performance.adaptive-distance.scale-mob-caps", true);
+        cfg.addDefault("performance.adaptive-distance.mob-cap-floor-percent", 60);
+        cfg.addDefault("performance.adaptive-distance.view-degrade-mspt", 47.0);
         cfg.addDefault("performance.adaptive-distance.max-simulation-distance", 10);
         cfg.addDefault("performance.adaptive-distance.max-view-distance", 12);
         cfg.addDefault("performance.adaptive-distance.min-simulation-distance", 4);
@@ -224,6 +229,7 @@ public final class IkarisConfig {
         cfg.addDefault("performance.chunk-threads", 0);
         cfg.addDefault("performance.dab-enabled", true);
         cfg.addDefault("performance.dense-mob-ai-cap-per-chunk", 16);
+        cfg.addDefault("performance.emergency-save-stall-ms", 25000L);
         cfg.addDefault("performance.entity-activation-range", 48.0);
         cfg.addDefault("performance.entity-ai-optimizer", true);
         cfg.addDefault("performance.fast-block-entity-isremoved", true);
@@ -263,6 +269,7 @@ public final class IkarisConfig {
         cfg.addDefault("experimental-unsafe.unsafe-worldgen-rng", false);
 
         cfg.options().copyDefaults(true);
+        cfg = organize(cfg);
         applyComments(cfg);
 
         try {
@@ -280,6 +287,10 @@ public final class IkarisConfig {
         discordWebhookTpsAlerts = cfg.getBoolean("alerts.discord-webhook-tps-alerts", false);
         discordWebhookTpsThreshold = Math.max(5.0, Math.min(19.9, cfg.getDouble("alerts.discord-webhook-tps-threshold", 18.0)));
         discordWebhookUrl = cfg.getString("alerts.discord-webhook-url", "");
+        emergencySaveDiscordWebhookUrl = cfg.getString("alerts.emergency-save-discord-webhook-url", "").trim();
+        griefWarningDiscordAlerts = cfg.getBoolean("alerts.grief-warning-discord-alerts", true);
+        griefWarningDiscordWebhookUrl = cfg.getString("alerts.grief-warning-discord-webhook-url", "").trim();
+        griefWarningMaxPlaytimeMinutes = Math.max(1, cfg.getInt("alerts.grief-warning-max-playtime-minutes", 30));
 
         // Load Gameplay
         anvilColorCodes = cfg.getBoolean("gameplay.anvil-color-codes", true);
@@ -324,10 +335,16 @@ public final class IkarisConfig {
 
         // Load Performance
         adaptiveDistanceEnabled = cfg.getBoolean("performance.adaptive-distance.enabled", true);
-        minSimulationDistance = Math.max(2, cfg.getInt("performance.adaptive-distance.min-simulation-distance", 4));
-        maxSimulationDistance = Math.max(minSimulationDistance, cfg.getInt("performance.adaptive-distance.max-simulation-distance", 10));
-        minViewDistance = Math.max(4, cfg.getInt("performance.adaptive-distance.min-view-distance", 6));
-        maxViewDistance = Math.max(minViewDistance, cfg.getInt("performance.adaptive-distance.max-view-distance", 12));
+        performanceProfile = cfg.getString("performance.profile", "auto").trim().toLowerCase(Locale.ROOT);
+        adaptiveDegradeMspt = Math.max(25.0, Math.min(48.0, cfg.getDouble("performance.adaptive-distance.degrade-mspt", 40.0)));
+        adaptiveViewDegradeMspt = Math.max(adaptiveDegradeMspt + 2.0, Math.min(60.0, cfg.getDouble("performance.adaptive-distance.view-degrade-mspt", 47.0)));
+        adaptiveRecoverMspt = Math.max(15.0, Math.min(adaptiveDegradeMspt - 5.0, cfg.getDouble("performance.adaptive-distance.recover-mspt", 30.0)));
+        adaptiveScaleMobCaps = cfg.getBoolean("performance.adaptive-distance.scale-mob-caps", true);
+        adaptiveMobCapFloorPercent = Math.max(25, Math.min(100, cfg.getInt("performance.adaptive-distance.mob-cap-floor-percent", 60)));
+        minSimulationDistance = Math.min(32, Math.max(2, cfg.getInt("performance.adaptive-distance.min-simulation-distance", 4)));
+        maxSimulationDistance = Math.min(32, Math.max(minSimulationDistance, cfg.getInt("performance.adaptive-distance.max-simulation-distance", 10)));
+        minViewDistance = Math.min(32, Math.max(4, cfg.getInt("performance.adaptive-distance.min-view-distance", 6)));
+        maxViewDistance = Math.min(32, Math.max(minViewDistance, cfg.getInt("performance.adaptive-distance.max-view-distance", 12)));
         asyncEntityTracking = cfg.getBoolean("performance.async-entity-tracking", true);
         asyncMobSpawning = cfg.getBoolean("performance.async-mob-spawning", true);
         asyncPathfinding = cfg.getBoolean("performance.async-pathfinding", true);
@@ -380,8 +397,68 @@ public final class IkarisConfig {
         IkarisLeafBridge.syncToLeafConfigs();
     }
 
+    /** Section order in ikaris.yml: A-Z, with the experimental warning block always last. */
+    private static final List<String> SECTION_ORDER = List.of(
+            "alerts", "display", "gameplay", "lag-guard", "logging", "network", "performance", "security",
+            "world-rules", "experimental-unsafe");
+
+    private static void applyFormat(YamlConfiguration cfg) {
+        cfg.options().indent(2);
+        cfg.options().width(120);
+        cfg.options().setHeader(List.of(
+                "==========================================================",
+                "  IkarisMC Configuration  (ikaris/ikaris.yml)",
+                "  Reload live with: /ikaris reload",
+                "",
+                "  Sections (A-Z): alerts, display, gameplay, lag-guard,",
+                "  logging, network, performance, security, world-rules,",
+                "  experimental-unsafe (keep false).",
+                "  Keys inside every section are sorted A-Z automatically.",
+                "=========================================================="));
+    }
+
+    /**
+     * Rebuilds the configuration with sections in SECTION_ORDER and keys sorted A-Z inside each,
+     * so the saved file is always tidy, even for older files and keys imported from upstream YAML.
+     */
+    private static YamlConfiguration organize(YamlConfiguration source) {
+        java.util.TreeMap<String, Object> leaves = new java.util.TreeMap<>();
+        for (Map.Entry<String, Object> e : source.getValues(true).entrySet()) {
+            if (e.getValue() instanceof org.bukkit.configuration.ConfigurationSection) continue;
+            leaves.put(e.getKey(), e.getValue());
+        }
+        YamlConfiguration out = new YamlConfiguration();
+        applyFormat(out);
+        out.options().copyDefaults(true);
+
+        List<String> order = new ArrayList<>(SECTION_ORDER);
+        java.util.TreeSet<String> unknown = new java.util.TreeSet<>();
+        for (String key : leaves.keySet()) {
+            String top = key.contains(".") ? key.substring(0, key.indexOf('.')) : key;
+            if (!order.contains(top)) unknown.add(top);
+        }
+        order.addAll(order.indexOf("experimental-unsafe"), unknown); // unknown sections: A-Z, before experimental
+
+        for (String section : order) {
+            boolean any = false;
+            for (Map.Entry<String, Object> e : leaves.entrySet()) {
+                String key = e.getKey();
+                if (key.equals(section) || key.startsWith(section + ".")) {
+                    out.set(key, e.getValue());
+                    any = true;
+                }
+            }
+            if (!any && (source.isConfigurationSection(section) || section.equals("world-rules"))) out.createSection(section);
+        }
+        return out;
+    }
+
     private static void applyComments(YamlConfiguration cfg) {
-        cfg.setComments("alerts", List.of("", "=== Alerts & Notifications (Discord Webhook) ==="));
+        cfg.setComments("alerts", List.of("",
+                "==========================================================",
+                "  ALERTS & NOTIFICATIONS",
+                "  Discord webhooks for TPS drops, anti-cheat flags, alt accounts and grief warnings.",
+                "=========================================================="));
         cfg.setComments("alerts.alt-account-discord-webhook-url", List.of("Optional separate Discord webhook URL for alt/ban-evader alerts (falls back to discord-webhook-url if blank)."));
         cfg.setComments("alerts.alt-account-discord-alerts", List.of("Alerts Discord when a player joins from the same IP as a banned or anticheat-flagged account."));
         cfg.setComments("alerts.anticheat-discord-webhook-url", List.of("Optional separate Discord webhook URL for GrimAC/Vulcan alerts (falls back to discord-webhook-url if blank)."));
@@ -396,10 +473,18 @@ public final class IkarisConfig {
         cfg.setComments("alerts.grief-warning-discord-alerts", List.of("Alerts Discord with coordinates when a new player places TNT bursts, lava, or spawns a Wither."));
         cfg.setComments("alerts.grief-warning-max-playtime-minutes", List.of("Playtime threshold (minutes) below which a player is treated as new for grief warnings."));
 
-        cfg.setComments("display", List.of("", "=== Server Display & Messages (Tab Ping, Whitelist, Ban, Start/Stop/Restart) ==="));
+        cfg.setComments("display", List.of("",
+                "==========================================================",
+                "  SERVER DISPLAY",
+                "  Tab list and on-screen messages.",
+                "=========================================================="));
         cfg.setComments("display.tab-ping-indicator", List.of("Shows color-coded ping in the tab list (auto-disables if TAB or another tab-list plugin is installed)."));
 
-        cfg.setComments("gameplay", List.of("", "=== Quality of Life & Mob Rides (Doors, Anvils, Spawners, Rides) ==="));
+        cfg.setComments("gameplay", List.of("",
+                "==========================================================",
+                "  GAMEPLAY & QUALITY OF LIFE",
+                "  Doors, anvils, spawners, item frames and optional grief protection.",
+                "=========================================================="));
         cfg.setComments("gameplay.anvil-color-codes", List.of("Translates & color codes when renaming items in an anvil."));
         cfg.setComments("gameplay.armor-stand-arms", List.of("Newly placed armor stands spawn with arms enabled."));
         cfg.setComments("gameplay.bed-click-resets-phantoms", List.of("Right-clicking a bed in the Overworld resets phantom insomnia timer without sleeping."));
@@ -420,7 +505,11 @@ public final class IkarisConfig {
         cfg.setComments("gameplay.remove-anvil-repair-cap", List.of("Removes the vanilla 39-level 'Too Expensive!' anvil limit."));
         cfg.setComments("gameplay.silk-touch-spawners", List.of("Allows mining mob spawners with Silk Touch."));
 
-        cfg.setComments("lag-guard", List.of("", "=== Optimization & Spike Protection (Lag Guard) ==="));
+        cfg.setComments("lag-guard", List.of("",
+                "==========================================================",
+                "  LAG GUARD",
+                "  Emergency protection that only activates during MSPT spikes.",
+                "=========================================================="));
         cfg.setComments("lag-guard.enabled", List.of("Master toggle for emergency spike protection."));
         cfg.setComments("lag-guard.hopper-throttle", List.of("Opt-in: throttles hopper transfers when MSPT exceeds threshold + 10ms (false by default for zero farm nerfs)."));
         cfg.setComments("lag-guard.max-mobs-per-chunk", List.of("Max unnamed, non-persistent mobs per chunk before cleanup triggers above threshold."));
@@ -428,18 +517,36 @@ public final class IkarisConfig {
         cfg.setComments("lag-guard.mspt-threshold", List.of("MSPT threshold before Lag Guard protections activate."));
         cfg.setComments("lag-guard.redstone-throttle", List.of("Opt-in: cooldowns rapid redstone clocks during MSPT spikes (false by default for zero farm nerfs)."));
 
-        cfg.setComments("logging", List.of("", "=== Server Logs, Bans, Whitelist & Audit (Start/Stop/Players/Deaths/Kicks) ==="));
+        cfg.setComments("logging", List.of("",
+                "==========================================================",
+                "  LOGGING & AUDIT",
+                "  Chat, command, death, kick and per-player logs with automatic cleanup.",
+                "=========================================================="));
         cfg.setComments("logging.audit-enabled", List.of("Master toggle for Ikaris logs (general, players, deaths, kicks, world_save, crash, tps_drop)."));
         cfg.setComments("logging.chat-log", List.of("Logs player chat to logs/chat.log."));
         cfg.setComments("logging.command-log", List.of("Logs player & console commands to logs/commands.log."));
         cfg.setComments("logging.player-logs", List.of("Writes per-player logs in logs/players/<Player>.log and players/players-names.txt."));
         cfg.setComments("logging.retention-days", List.of("Auto-deletes archived .log.gz and old player logs older than N days on boot (0 = keep forever)."));
 
-        cfg.setComments("network", List.of("", "=== Networking & Local Hosting ==="));
+        cfg.setComments("network", List.of("",
+                "==========================================================",
+                "  NETWORK & LOCAL HOSTING",
+                "  Router port forwarding for home-hosted servers.",
+                "=========================================================="));
         cfg.setComments("network.auto-upnp", List.of("Automatically forwards server-port via UPnP on home routers (skips silently on hosts)."));
 
-        cfg.setComments("performance", List.of("", "=== Optimization (IkarisMC Core, Mob AI & Threading) ==="));
+        cfg.setComments("performance", List.of("",
+                "==========================================================",
+                "  PERFORMANCE",
+                "  Profile, adaptive load governor, threading, mob AI and watchdog.",
+                "=========================================================="));
         cfg.setComments("performance.adaptive-distance", List.of("Dynamically scales view & simulation distance during MSPT spikes."));
+        cfg.setComments("performance.profile", List.of("Hardware profile: auto | low-end | balanced | high-end | custom. auto picks from CPU quota and max heap. Non-custom profiles apply a tested set of server YAML values ONCE per profile change (a restart is needed for them to load); custom never touches them."));
+        cfg.setComments("performance.adaptive-distance.degrade-mspt", List.of("Average MSPT at which simulation distance starts shrinking (lower = reacts earlier; low-end profile uses 35)."));
+        cfg.setComments("performance.adaptive-distance.recover-mspt", List.of("Average MSPT below which distances/mob caps are restored step by step after 30s of health."));
+        cfg.setComments("performance.adaptive-distance.scale-mob-caps", List.of("While the server is overloaded, temporarily lowers natural mob spawn caps (restored automatically). Never removes existing mobs and never touches spawners or farms' already-spawned mobs."));
+        cfg.setComments("performance.adaptive-distance.mob-cap-floor-percent", List.of("Lowest percentage of the normal mob cap used at the highest overload level (25-100)."));
+        cfg.setComments("performance.adaptive-distance.view-degrade-mspt", List.of("Average MSPT at which view distance also starts shrinking."));
         cfg.setComments("performance.adaptive-distance.enabled", List.of("Enables adaptive view & simulation distance scaling."));
         cfg.setComments("performance.adaptive-distance.max-simulation-distance", List.of("Maximum simulation distance when TPS is healthy."));
         cfg.setComments("performance.adaptive-distance.max-view-distance", List.of("Maximum view distance when TPS is healthy."));
@@ -456,22 +563,22 @@ public final class IkarisConfig {
         cfg.setComments("performance.dense-mob-ai-cap-per-chunk", List.of("Excess mobs above this per-chunk count have AI paused when TPS < 18.5 (zero farm nerfs at 18.5-20.0 TPS)."));
         cfg.setComments("performance.entity-activation-range", List.of("Distance (blocks) from nearest player before mob AI pauses (scans every 2s, or 1s when MSPT > 38ms)."));
         cfg.setComments("performance.entity-ai-optimizer", List.of("Enables parallel mob AI pausing for distant, dense, boxed, or stuck mobs."));
-        cfg.setComments("performance.fast-block-entity-isremoved", List.of("Uses direct BlockEntity reference for isRemoved() checks in LevelChunk ticking."));
-        cfg.setComments("performance.fast-distance-fma", List.of("Uses Math.fma & Math.sqrt in Entity distanceTo/distanceToSqr for faster CPU pipelining."));
+        cfg.setComments("performance.fast-block-entity-isremoved", List.of("[Informational: Leaf 26.3 already ships this optimization permanently enabled, so this switch cannot turn it on or off; kept so old configs still load] Uses direct BlockEntity reference for isRemoved() checks in LevelChunk ticking."));
+        cfg.setComments("performance.fast-distance-fma", List.of("[Informational: Leaf 26.3 already ships this optimization permanently enabled, so this switch cannot turn it on or off; kept so old configs still load] Uses Math.fma & Math.sqrt in Entity distanceTo/distanceToSqr for faster CPU pipelining."));
         cfg.setComments("performance.fast-math-trig", List.of("Retained for config compatibility; vanilla 65,536-entry Mth trig table is preserved for full accuracy."));
-        cfg.setComments("performance.fast-random", List.of("Uses lock-free ThreadLocalRandom for non-seeded visual & AI rolls."));
+        cfg.setComments("performance.fast-random", List.of("[Informational: Leaf 26.3 already ships this optimization permanently enabled, so this switch cannot turn it on or off; kept so old configs still load] Uses lock-free ThreadLocalRandom for non-seeded visual & AI rolls."));
         cfg.setComments("performance.goal-selector-throttling", List.of("Reduces idle mob GoalSelector re-evaluation frequency without slowing active goals."));
-        cfg.setComments("performance.optimize-path-follow", List.of("Avoids BlockPos allocations in PathNavigation#followThePath."));
-        cfg.setComments("performance.sensor-throttling", List.of("Spreads Villager & Piglin Brain sensor scans across 4 ticks."));
+        cfg.setComments("performance.optimize-path-follow", List.of("[Informational: Leaf 26.3 already ships this optimization permanently enabled, so this switch cannot turn it on or off; kept so old configs still load] Avoids BlockPos allocations in PathNavigation#followThePath."));
+        cfg.setComments("performance.sensor-throttling", List.of("[Informational: Leaf 26.3 already ships this optimization permanently enabled, so this switch cannot turn it on or off; kept so old configs still load] Spreads Villager & Piglin Brain sensor scans across 4 ticks."));
         cfg.setComments("performance.simd-map-rendering", List.of("Uses an L1-cache O(1) RGB555 lookup table for fast map color matching."));
-        cfg.setComments("performance.skip-empty-event-checks", List.of("Skips allocating PreCreatureSpawnEvent & VehicleEntityCollisionEvent when no plugin listens."));
-        cfg.setComments("performance.skip-unloaded-chunk-edge-checks", List.of("Skips unloaded-chunk container lookups at chunk borders."));
-        cfg.setComments("performance.stationary-entity-skip", List.of("Checks inside-block/collision scans every 4th tick for motionless entities on ground."));
+        cfg.setComments("performance.skip-empty-event-checks", List.of("[Informational: Leaf 26.3 already ships this optimization permanently enabled, so this switch cannot turn it on or off; kept so old configs still load] Skips allocating PreCreatureSpawnEvent & VehicleEntityCollisionEvent when no plugin listens."));
+        cfg.setComments("performance.skip-unloaded-chunk-edge-checks", List.of("[Informational: Leaf 26.3 already ships this optimization permanently enabled, so this switch cannot turn it on or off; kept so old configs still load] Skips unloaded-chunk container lookups at chunk borders."));
+        cfg.setComments("performance.stationary-entity-skip", List.of("[Informational: Leaf 26.3 already ships this optimization permanently enabled, so this switch cannot turn it on or off; kept so old configs still load] Checks inside-block/collision scans every 4th tick for motionless entities on ground."));
         cfg.setComments("performance.stuck-mob-ai-backoff", List.of("Clears stuck pathfinding when an active mob fails to move across 2 scans (zero farm nerfs)."));
         cfg.setComments("performance.tps-drop-monitor", List.of("Automatically logs top-3 laggiest chunks to logs/tps_drop.log when TPS < 18 or MSPT > 45ms."));
         cfg.setComments("performance.villager-activation-range", List.of("Distance (blocks) before villager AI pauses."));
         cfg.setComments("performance.villager-box-ai-pause", List.of("Pauses pathfinding AI for villagers enclosed in 1x1 trading stalls while keeping trading/restocking active."));
-        cfg.setComments("performance.villager-poi-cooldown", List.of("Adds a 3s cooldown after failed villager POI searches in trading halls."));
+        cfg.setComments("performance.villager-poi-cooldown", List.of("[Informational: Leaf 26.3 already ships this optimization permanently enabled, so this switch cannot turn it on or off; kept so old configs still load] Adds a 3s cooldown after failed villager POI searches in trading halls."));
         cfg.setComments("performance.watchdog-enabled", List.of("Logs main-thread stack dumps to logs/tps_drop.log & logs/crash.log on server stalls."));
         cfg.setComments("performance.watchdog-stall-ms", List.of("Main-thread stall duration (ms) before watchdog triggers."));
         cfg.setComments("performance.chunk-threads", List.of("Chunk-side compute worker count (0 = automatic). Shares the total IKARISMC compute budget with worker threads; on one-compute-thread hosts both lanes share one executor."));
@@ -479,13 +586,21 @@ public final class IkarisConfig {
         cfg.setComments("performance.worker-threads", List.of("IKARISMC worker thread count (0 = automatic). Respects cgroup CPU quotas and shares a bounded total compute budget with chunk workers."));
         cfg.setComments("performance.world-save-smoothing", List.of("Pauses background entity/hotspot scans for 1.5s during world saves."));
 
-        cfg.setComments("security", List.of("", "=== Security, Whitelist & Plugin Protection ==="));
-        cfg.setComments("security.connection-throttle-per-ip", List.of("Opt-in for locally hosted servers: rate-limits rapid reconnects & server-list ping floods per IP."));
-        cfg.setComments("security.max-connections-per-ip-per-sec", List.of("Max connections/pings allowed per IP per second (default 1, clamped 1..5)."));
+        cfg.setComments("security", List.of("",
+                "==========================================================",
+                "  SECURITY",
+                "  Command whitelist, connection throttling and seed protection.",
+                "=========================================================="));
+        cfg.setComments("security.connection-throttle-per-ip", List.of("Opt-in for locally hosted servers: rate-limits rapid login attempts per IP (server-list pings cannot be cancelled through the Bukkit API, so they are not throttled)."));
+        cfg.setComments("security.max-connections-per-ip-per-sec", List.of("Max login attempts allowed per IP per second (default 1, clamped 1..5)."));
         cfg.setComments("security.cmd-whitelist-enabled", List.of("Requires BOTH OP and an entry in players/cmd-whitelist.json to see or run /ikaris, /tps, /tpsbar, /threads, /entities, /ram, /uptime, /plugins, /pl, /ver, /version, /about, /timings, /paper, /purpur, /leaf, /spigot, /seed, and namespace prefixes."));
         cfg.setComments("security.restrict-seed-command", List.of("Blocks /seed and /minecraft:seed for non-admin players."));
 
-        cfg.setComments("world-rules", List.of("", "=== World Rules & Vanilla Mechanics ==="));
+        cfg.setComments("world-rules", List.of("",
+                "==========================================================",
+                "  WORLD RULES",
+                "  Mirror of bukkit/spigot/paper/leaf settings, synced both ways on boot and /ikaris reload.",
+                "=========================================================="));
 
         cfg.setComments("experimental-unsafe", List.of(
                 "",
@@ -503,6 +618,12 @@ public final class IkarisConfig {
 
     // Alerts Getters (A-Z)
     public static boolean altAccountDiscordAlerts() { return altAccountDiscordAlerts; }
+    public static String performanceProfile() { return performanceProfile; }
+    public static double adaptiveDegradeMspt() { return adaptiveDegradeMspt; }
+    public static double adaptiveViewDegradeMspt() { return adaptiveViewDegradeMspt; }
+    public static double adaptiveRecoverMspt() { return adaptiveRecoverMspt; }
+    public static boolean adaptiveScaleMobCaps() { return adaptiveScaleMobCaps; }
+    public static int adaptiveMobCapFloorPercent() { return adaptiveMobCapFloorPercent; }
     public static String altAccountDiscordWebhookUrl() { return altAccountDiscordWebhookUrl; }
     public static boolean anticheatDiscordAlerts() { return anticheatDiscordAlerts; }
     public static String anticheatDiscordWebhookUrl() { return anticheatDiscordWebhookUrl; }

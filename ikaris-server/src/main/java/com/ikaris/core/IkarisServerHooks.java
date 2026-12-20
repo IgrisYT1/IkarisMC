@@ -11,6 +11,7 @@ import com.ikaris.core.concurrent.IkarisPerformanceMonitor;
 import com.ikaris.core.concurrent.IkarisWatchdog;
 import com.ikaris.core.config.IkarisConfig;
 import com.ikaris.core.config.IkarisLeafBridge;
+import com.ikaris.core.config.IkarisProfiles;
 import com.ikaris.core.network.IkarisAntiCheatBridge;
 import com.ikaris.core.network.IkarisSecurityMonitor;
 import com.ikaris.core.network.IkarisNetworkManager;
@@ -42,7 +43,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Registers IkarisMC's built-in commands (/ikaris, /tps, /tpsbar, /threads, /entities, /creator, /ping, /uptime, /ram)
@@ -52,6 +52,7 @@ public final class IkarisServerHooks implements Listener {
     private static final Logger LOGGER = LoggerFactory.getLogger(IkarisServerHooks.class);
     private static final long START_MS = System.currentTimeMillis();
     private static final Map<UUID, BossBar> TPS_BARS = new ConcurrentHashMap<>();
+    private static final Map<UUID, Integer> LAST_TAB_PING = new ConcurrentHashMap<>();
     private static final Set<String> PLUGIN_SHOW_COMMANDS = Set.of(
             "pl", "plugins", "bukkit:pl", "bukkit:plugins",
             "ver", "version", "bukkit:ver", "bukkit:version",
@@ -114,6 +115,7 @@ public final class IkarisServerHooks implements Listener {
     public static void onServerBoot() {
         IkarisBrand.verifyIntegrity();
         IkarisConfig.load();
+        IkarisProfiles.applyIfNeeded();
         IkarisAuditLogger.initLogFiles();
         IkarisExecutors.init();
         IkarisWatchdog.printBanner();
@@ -137,9 +139,15 @@ public final class IkarisServerHooks implements Listener {
                 IkarisBrand.SERVER_BRAND, IkarisBrand.madeBy(), IkarisExecutors.effectiveCpuCount(),
                 IkarisExecutors.workerCount(), IkarisExecutors.chunkWorkerCount(),
                 IkarisCpuBudgetManager.leafPathfindingThreads());
+        if (IkarisProfiles.resolve(IkarisConfig.performanceProfile()) == IkarisProfiles.Tier.LOW_END) {
+            IkarisAdaptiveScaler.clampToConfiguredMax();
+        }
 
-        IkarisExecutors.scheduledPool().scheduleAtFixedRate(() -> {
-            if (TPS_BARS.isEmpty()) return;
+    }
+
+    private static void scheduleTpsBars(Plugin plugin) {
+        Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            if (TPS_BARS.isEmpty() || internalPlugin == null) return;
             double[] tps = Bukkit.getTPS();
             double curTps = tps.length > 0 ? Math.min(20.0, tps[0]) : 20.0;
             double mspt = Bukkit.getAverageTickTime();
@@ -151,17 +159,17 @@ public final class IkarisServerHooks implements Listener {
             double progress = Math.max(0.0, Math.min(1.0, curTps / 20.0));
             for (var entry : TPS_BARS.entrySet()) {
                 Player p = Bukkit.getPlayer(entry.getKey());
+                BossBar bar = entry.getValue();
                 if (p == null || !p.isOnline()) {
-                    entry.getValue().removeAll();
+                    bar.removeAll();
                     TPS_BARS.remove(entry.getKey());
                     continue;
                 }
-                BossBar bar = entry.getValue();
                 bar.setTitle(title);
                 bar.setColor(color);
                 bar.setProgress(progress);
             }
-        }, 1, 1, TimeUnit.SECONDS);
+        }, 20L, 20L);
     }
 
     public static void registerListeners() {
@@ -196,6 +204,8 @@ public final class IkarisServerHooks implements Listener {
         IkarisNetworkManager.register(plugin);
         IkarisAntiCheatBridge.register(plugin);
         IkarisSecurityMonitor.register(plugin);
+        Bukkit.getPluginManager().registerEvents(new IkarisEntityManager.Recovery(), plugin);
+        scheduleTpsBars(plugin);
         IkarisAutoRestart.start(plugin);
         Bukkit.getScheduler().runTask(plugin, IkarisLeafBridge::importMissingDefaultsFromServerYamls);
         Bukkit.getScheduler().runTaskTimer(plugin, () -> {
@@ -219,9 +229,25 @@ public final class IkarisServerHooks implements Listener {
         return false;
     }
 
+    private static int bucket(int ping) {
+        return ping <= 60 ? 0 : (ping <= 150 ? 1 : 2);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerQuitCleanup(org.bukkit.event.player.PlayerQuitEvent event) {
+        UUID id = event.getPlayer().getUniqueId();
+        LAST_TAB_PING.remove(id);
+        BossBar bar = TPS_BARS.remove(id);
+        if (bar != null) bar.removeAll();
+    }
+
     private static void updateTabPing(Player p) {
         if (p == null || !p.isOnline()) return;
         int ping = Math.max(0, p.getPing());
+        // Avoid re-broadcasting the tab entry to every player for tiny ping jitter.
+        Integer last = LAST_TAB_PING.get(p.getUniqueId());
+        if (last != null && Math.abs(last - ping) < 15 && bucket(last) == bucket(ping)) return;
+        LAST_TAB_PING.put(p.getUniqueId(), ping);
         String color = ping <= 60 ? "\u00A7a" : (ping <= 150 ? "\u00A7e" : "\u00A7c");
         String current = p.getPlayerListName();
         String base = current.replaceFirst("\\s*\u00A78\\[\u00A7[aec]\\d+ms\u00A78\\]$", "");
@@ -320,10 +346,16 @@ public final class IkarisServerHooks implements Listener {
     }
 
     public static void onServerShutdown() {
+        try {
+            IkarisAdaptiveScaler.shutdown(); // never leave a temporarily lowered mob cap behind
+        } catch (Throwable ignored) {
+        }
         for (BossBar bar : TPS_BARS.values()) bar.removeAll();
         TPS_BARS.clear();
         IkarisAutoRestart.clearBar();
         IkarisNetworkManager.onShutdown();
+        IkarisWatchdog.stop();
+        IkarisAuditLogger.flush();
         IkarisExecutors.shutdown();
     }
 

@@ -18,6 +18,7 @@ import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Creeper;
 import org.bukkit.entity.EnderPearl;
 import org.bukkit.entity.Enderman;
+import org.bukkit.GameMode;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Fireball;
 import org.bukkit.entity.ItemFrame;
@@ -34,7 +35,7 @@ import org.bukkit.event.entity.CreatureSpawnEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
-import org.bukkit.event.entity.EntitySpawnEvent;
+import org.bukkit.event.entity.EntityPlaceEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.PrepareAnvilEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
@@ -62,6 +63,7 @@ public final class IkarisGameplayManager implements Listener {
     public void onBlockBreak(BlockBreakEvent e) {
         if (!IkarisConfig.silkTouchSpawners()) return;
         if (e.getBlock().getType() != Material.SPAWNER) return;
+        if (e.getPlayer().getGameMode() == GameMode.CREATIVE) return; // creative breaking must not duplicate spawners
         ItemStack hand = e.getPlayer().getInventory().getItemInMainHand();
         if (!hand.containsEnchantment(Enchantment.SILK_TOUCH)) return;
         if (!(e.getBlock().getState() instanceof CreatureSpawner spawner)) return;
@@ -101,14 +103,25 @@ public final class IkarisGameplayManager implements Listener {
             }
             return;
         }
-        if (IkarisConfig.doubleDoorSync()
-                && e.getAction() == Action.RIGHT_CLICK_BLOCK
-                && e.getHand() == EquipmentSlot.HAND
-                && !e.getPlayer().isSneaking()) {
-            Block clicked = e.getClickedBlock();
-            if (Tag.WOODEN_DOORS.isTagged(clicked.getType()) && clicked.getBlockData() instanceof Door door) {
-                syncPairedDoor(clicked, door);
-            }
+    }
+
+    /**
+     * Runs at MONITOR so the paired door is only toggled when no protection/claim plugin
+     * cancelled the click (otherwise the paired door would bypass land claims).
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onDoorClick(PlayerInteractEvent e) {
+        if (!IkarisConfig.doubleDoorSync()
+                || e.getAction() != Action.RIGHT_CLICK_BLOCK
+                || e.getHand() != EquipmentSlot.HAND
+                || e.getPlayer().isSneaking()
+                || e.useInteractedBlock() == org.bukkit.event.Event.Result.DENY
+                || e.getClickedBlock() == null) {
+            return;
+        }
+        Block clicked = e.getClickedBlock();
+        if (Tag.WOODEN_DOORS.isTagged(clicked.getType()) && clicked.getBlockData() instanceof Door door) {
+            syncPairedDoor(clicked, door);
         }
     }
 
@@ -196,6 +209,13 @@ public final class IkarisGameplayManager implements Listener {
     public void onEndermanGrief(EntityChangeBlockEvent e) {
         if (IkarisConfig.disableEndermanGrief() && e.getEntity() instanceof Enderman) {
             e.setCancelled(true);
+            return;
+        }
+        // Mobs (and falling entities) trampling farmland also arrive here, not only players.
+        if (IkarisConfig.disableCropTrampling()
+                && e.getBlock().getType() == Material.FARMLAND
+                && e.getTo() == Material.DIRT) {
+            e.setCancelled(true);
         }
     }
 
@@ -233,7 +253,7 @@ public final class IkarisGameplayManager implements Listener {
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
-    public void onArmorStandSpawn(EntitySpawnEvent e) {
+    public void onArmorStandSpawn(EntityPlaceEvent e) {
         if (IkarisConfig.armorStandArms() && e.getEntity() instanceof ArmorStand stand) {
             stand.setArms(true);
         }

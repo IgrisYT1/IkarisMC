@@ -10,11 +10,15 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Boss;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Tameable;
+import org.bukkit.NamespacedKey;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.entity.Villager;
 
 import java.util.ArrayList;
@@ -46,35 +50,76 @@ public final class IkarisEntityManager {
     private static final Queue<Mob> pendingPause = new ArrayBlockingQueue<>(8192);
     private static final Queue<Mob> pendingWake = new ArrayBlockingQueue<>(8192);
     private static final Queue<Mob> pendingStopPath = new ArrayBlockingQueue<>(8192);
+    /**
+     * Marks mobs whose AI WE paused (stored on the entity, so it survives restarts and chunk unloads).
+     * Only marked mobs are ever woken, so mobs made unaware by other plugins are never touched.
+     */
+    private static final NamespacedKey PAUSED_KEY = new NamespacedKey("ikaris", "ai_paused");
     private static final Map<UUID, long[]> stuckTracker = new ConcurrentHashMap<>();
     private static volatile long lastScanMs = 0L;
 
     private IkarisEntityManager() {}
 
+    private static boolean checkLoaded = true;
+
+    private static void wake(Mob mob) {
+        var data = mob.getPersistentDataContainer();
+        if (!data.has(PAUSED_KEY, PersistentDataType.BYTE)) return;
+        if (!mob.isAware()) mob.setAware(true);
+        data.remove(PAUSED_KEY);
+    }
+
+    public static final class Recovery implements org.bukkit.event.Listener {
+        @org.bukkit.event.EventHandler
+        public void onLoad(org.bukkit.event.world.EntitiesLoadEvent event) {
+            for (var entity : event.getEntities()) if (entity instanceof Mob mob) wake(mob);
+        }
+    }
+
+    private static boolean exemptMob(Mob mob) {
+        return mob.isLeashed() || mob.isInsideVehicle() || !mob.getPassengers().isEmpty()
+                || mob instanceof Boss || (mob instanceof Tameable t && t.isTamed());
+    }
+
     public static void tick() {
+        if (!IkarisConfig.entityAiOptimizer()) {
+            pendingPause.clear();
+            pendingStopPath.clear();
+            pendingWake.clear();
+            if (checkLoaded) {
+                for (World world : Bukkit.getWorlds()) {
+                    for (Mob current : world.getEntitiesByClass(Mob.class)) wake(current);
+                }
+                checkLoaded = false;
+            }
+            if (!SCAN_IN_FLIGHT.get()) {
+                LAST_TOTAL.set(0);
+                LAST_THROTTLED.set(0);
+                stuckTracker.clear();
+            }
+            return;
+        }
+        checkLoaded = true;
         int budget = MAX_COMMITS_PER_TICK;
         Mob mob;
-        while (budget > 0 && (mob = pendingPause.poll()) != null) {
-            if (mob.isValid() && mob.isAware()) {
-                mob.setAware(false);
-                budget--;
-            }
-        }
         while (budget > 0 && (mob = pendingWake.poll()) != null) {
-            if (mob.isValid() && !mob.isAware()) {
-                mob.setAware(true);
-                budget--;
+            budget--;
+            if (mob.isValid()) wake(mob);
+        }
+        while (budget > 0 && (mob = pendingPause.poll()) != null) {
+            budget--;
+            if (mob.isValid() && mob.isAware() && !exemptMob(mob)) {
+                mob.getPersistentDataContainer().set(PAUSED_KEY, PersistentDataType.BYTE, (byte) 1);
+                mob.setAware(false);
             }
         }
         while (budget > 0 && (mob = pendingStopPath.poll()) != null) {
-            if (mob.isValid() && mob.getPathfinder().hasPath()) {
+            budget--;
+            if (IkarisConfig.stuckMobAiBackoff() && mob.isValid() && !exemptMob(mob) && mob.getPathfinder().hasPath()) {
                 mob.getPathfinder().stopPathfinding();
-                budget--;
             }
         }
-
-        if (!IkarisConfig.entityAiOptimizer() || Bukkit.getOnlinePlayers().isEmpty()
-                || IkarisPerformanceMonitor.isSaveSmoothingActive()
+        if (Bukkit.getOnlinePlayers().isEmpty() || IkarisPerformanceMonitor.isSaveSmoothingActive()
                 || IkarisExecutors.isBackgroundThrottled()) return;
 
         double mspt = Bukkit.getAverageTickTime();
@@ -86,10 +131,19 @@ public final class IkarisEntityManager {
         if (now - lastScanMs < interval || !SCAN_IN_FLIGHT.compareAndSet(false, true)) return;
         lastScanMs = now;
 
+        try {
+            scan(denseCapActive);
+        } catch (RuntimeException failure) {
+            SCAN_IN_FLIGHT.set(false);
+            org.slf4j.LoggerFactory.getLogger(IkarisEntityManager.class).warn("Mob scan skipped", failure);
+        }
+    }
+
+    private static void scan(boolean denseCapActive) {
         // Bukkit world/entity access and snapshot creation deliberately remain on
         // the primary thread. Worker threads below only inspect primitive snapshots.
         record WorldBatch(double[] pCoords, Mob[] mobs, UUID[] mobIds, double[] mCoords,
-                          boolean[] aware, boolean[] villager, boolean[] boxed, boolean[] hasPath,
+                          boolean[] aware, boolean[] exempt, boolean[] ours, boolean[] villager, boolean[] boxed, boolean[] hasPath,
                           int[] inChunkIndex) {}
         List<WorldBatch> batches = new ArrayList<>();
         boolean boxCheck = IkarisConfig.villagerBoxAiPause();
@@ -100,16 +154,17 @@ public final class IkarisEntityManager {
             if (players.isEmpty()) continue;
             double[] playerCoords = new double[players.size() * 3];
             for (int i = 0; i < players.size(); i++) {
-                Location location = players.get(i).getLocation();
+                Player player = players.get(i);
                 int index = i * 3;
-                playerCoords[index] = location.getX();
-                playerCoords[index + 1] = location.getY();
-                playerCoords[index + 2] = location.getZ();
+                playerCoords[index] = player.getX();
+                playerCoords[index + 1] = player.getY();
+                playerCoords[index + 2] = player.getZ();
             }
 
+            // Filters by class before copying, instead of copying every entity (items, XP, ...) first.
             List<Mob> mobList = new ArrayList<>();
-            for (Entity entity : world.getEntities()) {
-                if (entity instanceof Mob current && !current.isDead()) mobList.add(current);
+            for (Mob current : world.getEntitiesByClass(Mob.class)) {
+                if (!current.isDead()) mobList.add(current);
             }
             if (mobList.isEmpty()) continue;
 
@@ -118,6 +173,8 @@ public final class IkarisEntityManager {
             UUID[] mobIds = new UUID[count];
             double[] mobCoords = new double[count * 3];
             boolean[] aware = new boolean[count];
+            boolean[] exempt = new boolean[count];
+            boolean[] ours = new boolean[count];
             boolean[] villagers = new boolean[count];
             boolean[] boxed = new boolean[count];
             boolean[] hasPath = new boolean[count];
@@ -127,17 +184,19 @@ public final class IkarisEntityManager {
             for (int i = 0; i < count; i++) {
                 Mob current = mobs[i];
                 mobIds[i] = current.getUniqueId();
-                Location location = current.getLocation();
                 int index = i * 3;
-                double x = location.getX();
-                double y = location.getY();
-                double z = location.getZ();
+                double x = current.getX();
+                double y = current.getY();
+                double z = current.getZ();
                 mobCoords[index] = x;
                 mobCoords[index + 1] = y;
                 mobCoords[index + 2] = z;
                 aware[i] = current.isAware();
+                ours[i] = current.getPersistentDataContainer().has(PAUSED_KEY, PersistentDataType.BYTE);
+                // Never pause leashed, ridden/riding, tamed or boss mobs.
+                exempt[i] = exemptMob(current);
                 villagers[i] = current instanceof Villager;
-                boxed[i] = boxCheck && villagers[i] && isBoxedVillager(location);
+                boxed[i] = boxCheck && villagers[i] && isBoxedVillager(current.getLocation());
                 hasPath[i] = stuckCheck && aware[i] && !villagers[i] && current.getPathfinder().hasPath();
 
                 int chunkX = ((int) Math.floor(x)) >> 4;
@@ -145,11 +204,13 @@ public final class IkarisEntityManager {
                 long key = (((long) chunkX) << 32) | (chunkZ & 0xffffffffL);
                 inChunkIndex[i] = chunkCounts.merge(key, 1, Integer::sum);
             }
-            batches.add(new WorldBatch(playerCoords, mobs, mobIds, mobCoords, aware,
+            batches.add(new WorldBatch(playerCoords, mobs, mobIds, mobCoords, aware, exempt, ours,
                     villagers, boxed, hasPath, inChunkIndex));
         }
 
         if (batches.isEmpty()) {
+            LAST_TOTAL.set(0);
+            LAST_THROTTLED.set(0);
             SCAN_IN_FLIGHT.set(false);
             return;
         }
@@ -192,13 +253,16 @@ public final class IkarisEntityManager {
                         boolean villager = batch.villager()[i];
                         double limitSq = villager ? villagerRangeSq : rangeSq;
                         boolean nearVillager = villager && minDistanceSq <= 64.0D;
-                        boolean shouldPause = !nearVillager && (batch.boxed()[i]
+                        if (batch.exempt()[i] && !batch.ours()[i]) continue;
+                        // A mob that is unaware but not paused by us belongs to another plugin: leave it alone.
+                        if (!batch.aware()[i] && !batch.ours()[i]) continue;
+                        boolean shouldPause = !batch.exempt()[i] && !nearVillager && (batch.boxed()[i]
                                 || minDistanceSq > limitSq
                                 || (denseCapActive && batch.inChunkIndex()[i] > denseCap));
                         if (shouldPause) {
                             throttled.incrementAndGet();
                             if (batch.aware()[i]) pendingPause.offer(batch.mobs()[i]);
-                        } else if (!batch.aware()[i]) {
+                        } else if (batch.ours()[i]) {
                             pendingWake.offer(batch.mobs()[i]);
                         } else if (batch.hasPath()[i]) {
                             long packedPos = (((long) (int) Math.floor(x)) << 38)
@@ -242,6 +306,7 @@ public final class IkarisEntityManager {
         int blockedSides = 0;
         int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
         for (int[] d : dirs) {
+            if (!loc.getWorld().isChunkLoaded((feet.getX() + d[0]) >> 4, (feet.getZ() + d[1]) >> 4)) return false;
             Block adjFeet = feet.getRelative(d[0], 0, d[1]);
             Block adjHead = head.getRelative(d[0], 0, d[1]);
             if (!adjFeet.isPassable() || !adjHead.isPassable()) {

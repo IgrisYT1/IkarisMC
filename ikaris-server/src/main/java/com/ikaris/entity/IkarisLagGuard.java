@@ -8,6 +8,7 @@ import org.bukkit.Chunk;
 import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Mob;
+import org.bukkit.entity.Monster;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -39,6 +40,8 @@ public final class IkarisLagGuard implements Listener {
     private static final AtomicBoolean SCAN_IN_FLIGHT = new AtomicBoolean(false);
     private static volatile long lastMobCapCheckMs = 0L;
     private static int tickCounter = 0;
+    private static final int MAX_SCAN_CHUNKS = 1500;
+    private static long scanRound = 0L;
 
     private IkarisLagGuard() {}
 
@@ -69,13 +72,16 @@ public final class IkarisLagGuard implements Listener {
             lastMobCapCheckMs = now;
             int cap = IkarisConfig.maxMobsPerChunk();
             List<Mob[]> chunkMobs = new ArrayList<>();
+            scanRound++;
             for (World w : Bukkit.getWorlds()) {
-                for (Chunk c : w.getLoadedChunks()) {
+                Chunk[] loaded = w.getLoadedChunks();
+                // Bounded rotating sample: this scan runs on the server thread while it is already struggling.
+                int stride = Math.max(1, (loaded.length + MAX_SCAN_CHUNKS - 1) / MAX_SCAN_CHUNKS);
+                for (int ci = (int) (scanRound % stride); ci < loaded.length; ci += stride) {
+                    Chunk c = loaded[ci];
                     List<Mob> list = new ArrayList<>();
                     for (Entity e : c.getEntities()) {
-                        if (e instanceof Mob mob && mob.getCustomName() == null && !mob.isPersistent()) {
-                            list.add(mob);
-                        }
+                        if (isTrimCandidate(e)) list.add((Mob) e);
                     }
                     if (list.size() > cap) {
                         chunkMobs.add(list.toArray(new Mob[0]));
@@ -102,6 +108,16 @@ public final class IkarisLagGuard implements Listener {
                 if (failure != null) SCAN_IN_FLIGHT.set(false);
             });
         }
+    }
+
+    /**
+     * Only plain hostile mobs are ever trimmed. Animals, villagers, golems, pets, leashed or ridden mobs,
+     * bosses and named mobs are never touched, so breeders, trading halls and iron farms stay intact.
+     */
+    private static boolean isTrimCandidate(Entity e) {
+        if (!(e instanceof Monster mob) || e instanceof org.bukkit.entity.Boss) return false;
+        return mob.getCustomName() == null && !mob.isPersistent() && !mob.isLeashed()
+                && !mob.isInsideVehicle() && mob.getPassengers().isEmpty();
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
