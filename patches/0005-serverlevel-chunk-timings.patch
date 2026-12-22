@@ -13,7 +13,7 @@
 +            this.tickChunk0(chunk, tickSpeed);
 +        } finally {
 +            final ChunkPos ikarisChunkPos = chunk.getPos();
-+            com.ikaris.core.concurrent.IkarisChunkTimings.recordNanos(this.getWorld().getName(), ikarisChunkPos.x, ikarisChunkPos.z, System.nanoTime() - ikarisChunkStart);
++            com.ikaris.core.concurrent.IkarisChunkTimings.recordNanos(this.getWorld().getName(), ikarisChunkPos.getMinBlockX() >> 4, ikarisChunkPos.getMinBlockZ() >> 4, System.nanoTime() - ikarisChunkStart);
 +        }
 +    }
 +
