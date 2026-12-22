@@ -1,0 +1,11 @@
+--- a/leaf-server/src/main/java/org/dreeam/leaf/config/modules/async/AsyncPathfinding.java
++++ b/leaf-server/src/main/java/org/dreeam/leaf/config/modules/async/AsyncPathfinding.java
+@@ -11,7 +11,7 @@
+         return ConfigCategory.ASYNC.basePath() + ".async-pathfinding";
+     }
+ 
+-    public static boolean enabled = false;
++    public static boolean enabled = true;
+     public static int asyncPathfindingMaxThreads = 0;
+     public static int asyncPathfindingKeepalive = 0;
+     public static int asyncPathfindingQueueSize = 0;

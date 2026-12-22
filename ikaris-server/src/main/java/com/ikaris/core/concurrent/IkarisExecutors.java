@@ -31,8 +31,14 @@ public final class IkarisExecutors {
     private static final int CHUNK_QUEUE_CAPACITY = 256;
     private static final Semaphore IO_PERMITS = new Semaphore(MAX_IO_IN_FLIGHT);
     private static final AtomicInteger IO_ACTIVE = new AtomicInteger();
-    private static final AtomicLong LAST_IO_REJECTION_LOG = new AtomicLong();
+    private static final AtomicLong LAST_IO_REJECTION_LOG = new AtomicLong(System.nanoTime() - TimeUnit.SECONDS.toNanos(31));
+    private static final AtomicLong COMPLETED_COMPUTE = new AtomicLong();
+    private static final AtomicLong REJECTED_COMPUTE = new AtomicLong();
+    private static final AtomicLong REJECTED_IO = new AtomicLong();
+    private static final CompletableFuture<Void> PRESSURE_REJECTED = CompletableFuture.failedFuture(
+            new RejectedExecutionException("IKARISMC optional compute work paused during tick overload"));
 
+    private static volatile boolean initialized;
     private static volatile ThreadPoolExecutor workerPool;
     private static volatile ThreadPoolExecutor chunkPool;
     private static volatile ExecutorService ioPool;
@@ -46,8 +52,20 @@ public final class IkarisExecutors {
 
     private IkarisExecutors() {}
 
+    /** Lock-free fast path avoids synchronized monitor contention on every task submission. */
+    private static void ensureInit() {
+        if (initialized) {
+            ThreadPoolExecutor wp = workerPool;
+            if (wp != null && !wp.isShutdown()) return;
+        }
+        init();
+    }
+
     public static synchronized void init() {
-        if (workerPool != null && !workerPool.isShutdown()) return;
+        if (workerPool != null && !workerPool.isShutdown()) {
+            initialized = true;
+            return;
+        }
 
         detectedCpuCount = IkarisCpuBudgetManager.availableProcessors();
         configuredWorkerCount = IkarisCpuBudgetManager.workerThreads();
@@ -72,6 +90,7 @@ public final class IkarisExecutors {
             thread.setPriority(Thread.MIN_PRIORITY);
             return thread;
         });
+        initialized = true;
 
         LOGGER.info("IKARISMC CPU budget: {} effective CPUs; {} worker + {} chunk threads; {} Leaf pathfinding threads; bounded queues (worker={}, chunk={})",
                 detectedCpuCount, configuredWorkerCount, configuredChunkWorkerCount,
@@ -94,24 +113,53 @@ public final class IkarisExecutors {
         return pool;
     }
 
-    public static ExecutorService workerPool() { init(); return workerPool; }
-    public static ExecutorService chunkPool() { init(); return chunkPool; }
+    public static ExecutorService workerPool() { ensureInit(); return workerPool; }
+    public static ExecutorService chunkPool() { ensureInit(); return chunkPool; }
     /** Ikaris pathfinding submissions share the worker budget; Leaf owns its own pathfinding executor. */
     public static ExecutorService pathfindingPool() { return workerPool(); }
-    public static ExecutorService ioPool() { init(); return ioPool; }
-    public static ScheduledExecutorService scheduledPool() { init(); return scheduledPool; }
+    public static ExecutorService ioPool() { ensureInit(); return ioPool; }
+    public static ScheduledExecutorService scheduledPool() { ensureInit(); return scheduledPool; }
 
     private static <T> CompletableFuture<T> submit(Executor executor, Supplier<T> task) {
+        if (executor == null) {
+            REJECTED_COMPUTE.incrementAndGet();
+            return CompletableFuture.failedFuture(new RejectedExecutionException("IKARISMC executor is shut down"));
+        }
         CompletableFuture<T> future = new CompletableFuture<>();
         try {
             executor.execute(() -> {
                 try {
                     future.complete(task.get());
+                    COMPLETED_COMPUTE.incrementAndGet();
                 } catch (Throwable throwable) {
                     future.completeExceptionally(throwable);
                 }
             });
         } catch (RejectedExecutionException rejected) {
+            REJECTED_COMPUTE.incrementAndGet();
+            future.completeExceptionally(rejected);
+        }
+        return future;
+    }
+
+    private static CompletableFuture<Void> submitVoid(Executor executor, Runnable task) {
+        if (executor == null) {
+            REJECTED_COMPUTE.incrementAndGet();
+            return CompletableFuture.failedFuture(new RejectedExecutionException("IKARISMC executor is shut down"));
+        }
+        CompletableFuture<Void> future = new CompletableFuture<>();
+        try {
+            executor.execute(() -> {
+                try {
+                    task.run();
+                    COMPLETED_COMPUTE.incrementAndGet();
+                    future.complete(null);
+                } catch (Throwable throwable) {
+                    future.completeExceptionally(throwable);
+                }
+            });
+        } catch (RejectedExecutionException rejected) {
+            REJECTED_COMPUTE.incrementAndGet();
             future.completeExceptionally(rejected);
         }
         return future;
@@ -119,21 +167,32 @@ public final class IkarisExecutors {
 
     public static CompletableFuture<Void> runPathfinding(Runnable task) {
         if (backgroundThrottled) return rejectedByPressure();
-        return submit(pathfindingPool(), () -> { task.run(); return null; });
+        return submitVoid(pathfindingPool(), task);
     }
 
     public static <T> CompletableFuture<T> supplyPathfinding(Supplier<T> task) {
-        if (backgroundThrottled) return CompletableFuture.failedFuture(
-                new RejectedExecutionException("IKARISMC compute work paused during tick overload"));
+        if (backgroundThrottled) {
+            REJECTED_COMPUTE.incrementAndGet();
+            return CompletableFuture.failedFuture(
+                    new RejectedExecutionException("IKARISMC compute work paused during tick overload"));
+        }
         return submit(pathfindingPool(), task);
     }
 
-    public static int workerCount() { init(); return configuredWorkerCount; }
-    public static int chunkWorkerCount() { init(); return configuredChunkWorkerCount; }
-    public static int effectiveCpuCount() { init(); return detectedCpuCount; }
+    public static int workerCount() { ensureInit(); return configuredWorkerCount; }
+    public static int chunkWorkerCount() { ensureInit(); return configuredChunkWorkerCount; }
+    public static int effectiveCpuCount() { ensureInit(); return detectedCpuCount; }
+    public static long completedComputeCount() { return COMPLETED_COMPUTE.get(); }
+    public static long rejectedComputeCount() { return REJECTED_COMPUTE.get(); }
+    public static long rejectedIoCount() { return REJECTED_IO.get(); }
+
     public static int computeQueueSize() {
-        init();
-        return workerPool.getQueue().size() + (chunkPool == workerPool ? 0 : chunkPool.getQueue().size());
+        ensureInit();
+        ThreadPoolExecutor wp = workerPool;
+        ThreadPoolExecutor cp = chunkPool;
+        int wq = wp == null ? 0 : wp.getQueue().size();
+        int cq = (cp == null || cp == wp) ? 0 : cp.getQueue().size();
+        return wq + cq;
     }
 
     public static int activeWorkerTasks() {
@@ -149,30 +208,36 @@ public final class IkarisExecutors {
     public static int ioQueueSize() { return IO_ACTIVE.get(); }
 
     public static <T> CompletableFuture<T> supplyWorker(Supplier<T> task) {
-        if (backgroundThrottled) return CompletableFuture.failedFuture(
-                new RejectedExecutionException("IKARISMC compute work paused during tick overload"));
+        if (backgroundThrottled) {
+            REJECTED_COMPUTE.incrementAndGet();
+            return CompletableFuture.failedFuture(
+                    new RejectedExecutionException("IKARISMC compute work paused during tick overload"));
+        }
         return submit(workerPool(), task);
     }
 
     public static CompletableFuture<Void> runWorker(Runnable task) {
         if (backgroundThrottled) return rejectedByPressure();
-        return submit(workerPool(), () -> { task.run(); return null; });
+        return submitVoid(workerPool(), task);
     }
 
     public static <T> CompletableFuture<T> supplyChunk(Supplier<T> task) {
-        if (backgroundThrottled) return CompletableFuture.failedFuture(
-                new RejectedExecutionException("IKARISMC compute work paused during tick overload"));
+        if (backgroundThrottled) {
+            REJECTED_COMPUTE.incrementAndGet();
+            return CompletableFuture.failedFuture(
+                    new RejectedExecutionException("IKARISMC compute work paused during tick overload"));
+        }
         return submit(chunkPool(), task);
     }
 
     public static CompletableFuture<Void> runChunk(Runnable task) {
         if (backgroundThrottled) return rejectedByPressure();
-        return submit(chunkPool(), () -> { task.run(); return null; });
+        return submitVoid(chunkPool(), task);
     }
 
     private static CompletableFuture<Void> rejectedByPressure() {
-        return CompletableFuture.failedFuture(
-                new RejectedExecutionException("IKARISMC optional compute work paused during tick overload"));
+        REJECTED_COMPUTE.incrementAndGet();
+        return PRESSURE_REJECTED;
     }
 
     /**
@@ -181,9 +246,18 @@ public final class IkarisExecutors {
      * it never interrupts already-running tasks.
      */
     public static void updateTickPressure(double mspt, double tps) {
+        updateTickPressure(mspt, tps, 45.0D, 32.0D);
+    }
+
+    /**
+     * Hysteretic admission control using caller-supplied MSPT thresholds (e.g. from the active hardware profile).
+     */
+    public static void updateTickPressure(double mspt, double tps, double degradeMspt, double recoverMspt) {
         if (++pressureSampleTicks < 100) return;
         pressureSampleTicks = 0;
-        if (mspt >= 45.0D || tps < 18.5D) {
+        double safeDegrade = Math.max(25.0D, degradeMspt);
+        double safeRecover = Math.max(10.0D, Math.min(safeDegrade - 5.0D, recoverMspt));
+        if (mspt >= safeDegrade || tps < 18.5D) {
             healthyPressureSamples = 0;
             if (!backgroundThrottled) {
                 backgroundThrottled = true;
@@ -193,7 +267,7 @@ public final class IkarisExecutors {
             }
             return;
         }
-        if (mspt <= 32.0D && tps >= 19.5D) {
+        if (mspt <= safeRecover && tps >= 19.5D) {
             if (backgroundThrottled && ++healthyPressureSamples >= 6) {
                 healthyPressureSamples = 0;
                 backgroundThrottled = false;
@@ -209,8 +283,14 @@ public final class IkarisExecutors {
 
     /** Submit bounded background I/O. Rejection is explicit and never reported as success. */
     public static CompletableFuture<Void> runIo(Runnable task) {
-        init();
+        ensureInit();
+        ExecutorService pool = ioPool;
+        if (pool == null || pool.isShutdown()) {
+            REJECTED_IO.incrementAndGet();
+            return CompletableFuture.failedFuture(new RejectedExecutionException("IKARISMC I/O pool is shut down"));
+        }
         if (!IO_PERMITS.tryAcquire()) {
+            REJECTED_IO.incrementAndGet();
             logIoRejection();
             return CompletableFuture.failedFuture(new RejectedExecutionException(
                     "IKARISMC I/O capacity reached (" + MAX_IO_IN_FLIGHT + " in-flight tasks)"));
@@ -218,7 +298,7 @@ public final class IkarisExecutors {
         IO_ACTIVE.incrementAndGet();
         CompletableFuture<Void> future = new CompletableFuture<>();
         try {
-            ioPool.execute(() -> {
+            pool.execute(() -> {
                 try {
                     task.run();
                     future.complete(null);
@@ -232,6 +312,7 @@ public final class IkarisExecutors {
         } catch (RejectedExecutionException rejected) {
             IO_ACTIVE.decrementAndGet();
             IO_PERMITS.release();
+            REJECTED_IO.incrementAndGet();
             future.completeExceptionally(rejected);
             logIoRejection();
         }
@@ -248,6 +329,10 @@ public final class IkarisExecutors {
     }
 
     public static synchronized void shutdown() {
+        initialized = false;
+        backgroundThrottled = false;
+        pressureSampleTicks = 0;
+        healthyPressureSamples = 0;
         await(scheduledPool); scheduledPool = null;
         await(workerPool);
         if (chunkPool != workerPool) await(chunkPool);

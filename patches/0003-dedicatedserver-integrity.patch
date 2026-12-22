@@ -1,0 +1,10 @@
+--- a/leaf-server/src/minecraft/java/net/minecraft/server/dedicated/DedicatedServer.java
++++ b/leaf-server/src/minecraft/java/net/minecraft/server/dedicated/DedicatedServer.java
+@@ -167,6 +167,7 @@
+ 
+     @Override
+     protected boolean initServer() throws IOException {
++        com.ikaris.core.IkarisBrand.verifyIntegrity();
+         Thread consoleThread = new Thread("Server console handler") {
+             @Override
+             public void run() {

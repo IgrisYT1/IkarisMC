@@ -1,4 +1,4 @@
-# IkarisMC 1.1.7 — Feature & Config Reference
+# IkarisMC 1.1.9 — Feature & Config Reference
 
 **Base:** Leaf `ver/26.3` (Minecraft 26.3, Java 25, Paperweight). **Goals:** maximum stable TPS, full Paper/Leaf plugin compatibility (EssentialsX, ClearLag, Vulcan, GrimAC, SkinsRestorer, Chunky), and no changes to vanilla farm mechanics.
 
@@ -101,6 +101,7 @@ Everything below lives in `ikaris/ikaris.yml`. Sections and the keys inside them
 - **`performance.auto-restart-hours`** *(default: `0`)* — Optional scheduled auto-restart interval (`0` = off, max `168` hours / 7 days) with a 30-minute yellow-to-red BossBar + chat countdown, safe world/player save, Discord notice, and clean `Bukkit.shutdown()`.
 - **`performance.biome-light-cache`** *(default: `true`)* — Synced to Leaf `performance.cache-biome.enabled` (caches repeated biome lookups).
 - **`performance.chunk-threads`** *(default: `0`)* — Chunk worker thread count (`0` = conservative CPU-aware automatic sizing).
+- **`performance.chunk-timing`** *(default: `auto`)* — Per-chunk random-tick timing for `/ikaris hotspots` (needs `patches/0005`). `auto` samples for 2 minutes after lag or a hotspots request, `on` always samples (small CPU cost), `off` never does. Outside sampling the patch costs one boolean read per chunk tick.
 - **`performance.dab-enabled`** *(default: `true`)* — Dynamic Activation of Brain, synced to Leaf `performance.dab.enabled`. Mobs near players keep full-rate AI; distant mobs tick their AI less often.
 - **`performance.dense-mob-ai-cap-per-chunk`** *(default: `16`)* — Excess mobs above this per-chunk count have AI paused only when TPS < 18.5 (zero farm nerfs at 18.5–20.0 TPS).
 - **`performance.emergency-save-stall-ms`** *(default: `25000`)* — Severe main-thread freeze threshold (ms) before logging crash diagnostics, sending a Discord alert, and queuing `Bukkit.savePlayers()`.
@@ -136,9 +137,10 @@ Everything below lives in `ikaris/ikaris.yml`. Sections and the keys inside them
 - **`security.max-connections-per-ip-per-sec`** *(default: `1`)* — Max login attempts allowed per IP per second (default `1`, clamped `1..5`).
 - **`security.restrict-seed-command`** *(default: `true`)* — Blocks `/seed` and `/minecraft:seed` for non-admin players.
 
-## 9. World Rules (`world-rules.*`)
+## 9. Server YAML Mirror (`server-yamls.*`) & Legacy World Rules (`world-rules.*`)
 
-- Filled automatically by `IkarisLeafBridge` from `bukkit.yml`, `spigot.yml`, `purpur.yml`, `config/paper-*.yml`, `config/leaf-global.yml` and `config/gale-*.yml`, next to the matching `display`, `gameplay` and `performance` keys. Edits sync back to the owning file on boot and on `/ikaris reload`.
+- **`server-yamls.<alias>.*`** — Direct A–Z two-way mirror of **every server YAML file**: `bukkit.yml`, `commands.yml`, `help.yml`, `permissions.yml`, `pufferfish.yml`, `purpur.yml`, `spigot.yml`, all `config/*.yml` files (`leaf-global`, `paper-global`, `paper-world-defaults`, `gale-global`, `gale-world-defaults`, custom configs), and per-world `<world>/paper-world.yml` / `<world>/gale-world.yml` overrides. Edits in `ikaris/ikaris.yml` sync back atomically on boot, `/ikaris reload`, and `/ikaris yaml sync`. (`plugins/` is excluded for security and size.)
+- **`world-rules.*`** — Legacy compatibility mirror retained for older `ikaris.yml` files.
 
 ## 10. Experimental / Plugin-Risk (`experimental-unsafe.*`, keep `false`)
 
@@ -150,18 +152,24 @@ Everything below lives in `ikaris/ikaris.yml`. Sections and the keys inside them
 
 - `/creator` — attribution.
 - `/entities` — entity counts.
-- `/ikaris backup` — async zip backup of `ikaris/`, `players/`, `config/`, `server.properties`, `bukkit.yml`, `spigot.yml` and `purpur.yml` into `backups/`.
+- `/ikaris backup` — atomic async zip backup of `ikaris/`, `players/`, `config/`, `server.properties`, `bukkit.yml`, `spigot.yml`, `purpur.yml`, `commands.yml`, and `permissions.yml` into `backups/`.
 - `/ikaris cmdwhitelist <add|remove|list> <player|uuid>` — manage `players/cmd-whitelist.json`.
-- `/ikaris help [section]` — short feature summary, or the keys of one section.
-- `/ikaris hotspots [world]` — top 5 laggiest chunks with a clickable `[TP]` button.
+- `/ikaris doctor` — read-only checklist: Java version, heap, view/simulation distance, online-mode without a proxy, `sync-chunk-writes`, `network-compression-threshold`, `enable-rcon`, auto-restart wrapper, named borderless worlds, chunk-timing mode and plugin count.
+- `/ikaris help [section]` — short feature summary, or the keys of one section (in-memory, zero disk I/O).
+- `/ikaris hotspots [world] [all]` — top 5 laggiest chunks (O(N log K)) with a clickable `[TP]` button. On healthy servers (`TPS >= 19.0`, `MSPT < 35 ms`), trivial chunks are suppressed unless `all` is specified.
+- `/ikaris perf` (alias `/ikaris telemetry`) — live Smoothness Score (`0–100`), tick-budget scale %, burst smoother state, MSPT avg/p50/p95/p99/max/jitter, spikes/hitches, 20 s sparkline histogram, heap %, alloc rate (MB/s), GC %, and leak streak.
+- `/ikaris phases [world]` — adaptive AI range %, adaptive `GoalSelector` rate, per-world tick-phase breakdown (`entities`, `block-entities`, `random-ticks`, `chunk-source`, `misc`), and top 8 slowest entity types.
+- `/ikaris ping [player]` — read-only ping & jitter diagnostics (min/avg/p95/max/jitter, server-induced ms floor, and server-vs-network diagnosis).
 - `/ikaris playit` — download the playit.gg plugin into `plugins/`.
-- `/ikaris reload` — reload `ikaris/ikaris.yml` and sync settings live.
-- `/ikaris report` — TPS, MSPT, peak MSPT, distances, top hotspot, bottleneck diagnosis, thread stats.
-- `/ping`, `/ram`, `/threads`, `/tps`, `/tpsbar [on|off]`, `/uptime` — performance and utility commands.
+- `/ikaris reload` — reload `ikaris/ikaris.yml`, sync all server YAMLs two-way, and apply profile updates if changed.
+- `/ikaris report` — TPS, MSPT, peak MSPT, smoothness score, p95/p99/jitter, tick budget, AI range %, burst state, memory status, distances, top hotspot (`None (healthy)` when smooth), bottleneck diagnosis, thread stats, active profile, governor level, chunk-timing state, and online ping summary.
+- `/ikaris yaml <list|sync>` — list all discovered server YAML files mirrored under `server-yamls.*` with key counts, or force an immediate two-way sync.
+- `/ping`, `/ram`, `/threads`, `/tps`, `/tpsbar [on|off]`, `/uptime` — performance and utility commands (`/threads` includes completed/rejected counts and tick-budget %).
 
 ## 12. Core Systems & Developer API
 
-- **Developer API (`ikaris-api`):** `IkarisAPI`, `IkarisTpsDropEvent`, `HotspotSnapshot`.
+- **Signature Smooth-TPS Engines:** `IkarisTickProfiler` (zero-alloc 60 s ring buffer + percentiles + sparkline), `IkarisTickBudget` (phase-staggered scheduling + dynamic commit pacing), `IkarisMemoryGuard` (heap, alloc rate, GC %, leak-streak detection), `IkarisBurstGuard` (join/teleport/chunk-load burst smoothing), `IkarisEntityTimings` (per-world phases + top entity types), `IkarisEntityBudget` (adaptive distant AI activation range with safe floors), `IkarisPingMonitor` (read-only EMA ping/jitter & server-vs-network diagnostics), and upgraded `IkarisNmsHooks` (65,536-entry vanilla-precision trig LUT, adaptive `goalSelectorRate`, zero-overhead phase/entity/burst/empty-event hooks).
+- **Developer API (`ikaris-api`):** `IkarisAPI` (including `getMsptP95`, `getMsptP99`, `getMsptJitter`, `getSmoothnessScore`, `getGcTimePercent`, `getHeapUsedPercent`, `getSpikeCount60s`, `isBurstSmoothingActive`, `getMemoryStatus`), `IkarisTpsDropEvent`, `HotspotSnapshot`.
 - **Leaf `ver/26.3` base:** inherits the Paper, Gale, Purpur and Lithium work in the pinned upstream. The overlay does not implement parallel world ticking or NMS entity tracking.
 - **IkarisLeafBridge:** imports upstream YAML defaults into clean IkarisMC sections and syncs edits back, using the real Leaf 26.3 key paths.
 - **Security monitors:** GrimAC and Vulcan flag hooks, IP tracking in `players/player-ips.json` and `players/ip-history.json`, new-player TNT/lava/Wither grief warnings.

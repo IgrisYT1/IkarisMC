@@ -10,8 +10,9 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 Write-Host "[1/6] Checking Java 25 and Git..."
 $javaVer = cmd /c "java -version 2>&1" | Out-String
-if ($LASTEXITCODE -ne 0 -or $javaVer -notmatch 'version "25[.+"-]') {
-    throw "Java 25 is required for Leaf 26.3. Current: $javaVer"
+$javaMajor = if ($javaVer -match 'version "(\d+)') { [int]$matches[1] } else { 0 }
+if ($LASTEXITCODE -ne 0 -or $javaMajor -lt 25) {
+    throw "Java 25 or newer is required for Leaf 26.3. Current: $javaVer"
 }
 
 if ($CleanUpstream -and (Test-Path $UpstreamDir)) {
@@ -75,16 +76,21 @@ try {
         Copy-Item -Force $FeaturesSrc (Join-Path $ResDir "IkarisMC-Features.md")
     }
 
+    # Apply any real git .patch files from patches/ before fallback hooks
+    $PatchDir = Join-Path $Root "patches"
+    if (Test-Path $PatchDir) {
+        Get-ChildItem -Path $PatchDir -Filter "*.patch" | Sort-Object Name | ForEach-Object {
+            Write-Host "  -> Applying patch $($_.Name)..."
+            git apply --check "$($_.FullName)"
+            if ($LASTEXITCODE -ne 0) { throw "Patch check failed for $($_.Name)" }
+            git apply "$($_.FullName)"
+            if ($LASTEXITCODE -ne 0) { throw "Patch apply failed for $($_.Name)" }
+        }
+    }
+
     $srcRoots = @("leaf-server/src/main/java", "paper-server/src/main/java", "leaf-server/src/minecraft/java") | Where-Object { Test-Path $_ }
 
-    # Enable Leaf async pathfinding without forcing CALLER_RUNS. Under saturation,
-    # caller-runs can execute expensive pathfinding on the server tick thread.
-    Get-ChildItem -Path $srcRoots -Recurse -Filter "AsyncPathfinding.java" | ForEach-Object {
-        $ap = [System.IO.File]::ReadAllText($_.FullName)
-        $ap = $ap -replace 'public static boolean enabled = false;', 'public static boolean enabled = true;'
-        [System.IO.File]::WriteAllText($_.FullName, $ap, $utf8NoBom)
-        Write-Host "  -> Enabled AsyncPathfinding with upstream queue-rejection behavior preserved."
-    }
+    # AsyncPathfinding enabled via patches/0001-enable-async-pathfinding.patch
 
     # CraftServer.java: brand + register IkarisServerHooks
     Get-ChildItem -Path $srcRoots -Recurse -Filter "CraftServer.java" | ForEach-Object {
@@ -156,7 +162,7 @@ try {
         Get-ChildItem -Path $apiRoots -Recurse -Filter "MapPalette.java" | ForEach-Object {
             $m = [System.IO.File]::ReadAllText($_.FullName)
             if ($m -notmatch "ikarisMapLut") {
-                $lutField = 'private static volatile byte[] ikarisMapLut; private static byte ikarisMatchFast(int r, int g, int b) { byte[] lut = ikarisMapLut; if (lut == null) { synchronized (MapPalette.class) { if (ikarisMapLut == null) { byte[] tmp = new byte[32768]; for (int r5=0;r5<32;r5++){int rr=(r5<<3)|(r5>>>2);for(int g5=0;g5<32;g5++){int gg=(g5<<3)|(g5>>>2);for(int b5=0;b5<32;b5++){int bb=(b5<<3)|(b5>>>2);int best=4;double bestD=Double.MAX_VALUE;for(int i=4;i<colors.length;i++){double d=getDistance(new java.awt.Color(rr,gg,bb),colors[i]);if(d<bestD){bestD=d;best=i;}}tmp[(r5<<10)|(g5<<5)|b5]=(byte)(best<128?best:-129+(best-127));}}} ikarisMapLut = tmp; } lut = ikarisMapLut; } } int cr=Math.max(0,Math.min(255,r)); int cg=Math.max(0,Math.min(255,g)); int cb=Math.max(0,Math.min(255,b)); return lut[((cr&0xF8)<<7)|((cg&0xF8)<<2)|(cb>>>3)]; }'
+                $lutField = 'private static volatile byte[] ikarisMapLut; private static byte ikarisMatchFast(int r, int g, int b) { byte[] lut = ikarisMapLut; if (lut == null) { synchronized (MapPalette.class) { if (ikarisMapLut == null) { byte[] tmp = new byte[32768]; for (int r5=0;r5<32;r5++){int rr=(r5<<3)|(r5>>>2);for(int g5=0;g5<32;g5++){int gg=(g5<<3)|(g5>>>2);for(int b5=0;b5<32;b5++){int bb=(b5<<3)|(b5>>>2);java.awt.Color probe=new java.awt.Color(rr,gg,bb);int best=4;double bestD=Double.MAX_VALUE;for(int i=4;i<colors.length;i++){double d=getDistance(probe,colors[i]);if(d<bestD){bestD=d;best=i;}}tmp[(r5<<10)|(g5<<5)|b5]=(byte)best;}}} ikarisMapLut = tmp; } lut = ikarisMapLut; } } int cr=Math.max(0,Math.min(255,r)); int cg=Math.max(0,Math.min(255,g)); int cb=Math.max(0,Math.min(255,b)); return lut[((cr&0xF8)<<7)|((cg&0xF8)<<2)|(cb>>>3)]; }'
                 $mNew = [regex]::Replace($m, '(public\s+static\s+byte\s+matchColor\s*\(\s*int\s+(\w+)\s*,\s*int\s+(\w+)\s*,\s*int\s+(\w+)\s*\)\s*\{)', "`$1`n        if (Boolean.parseBoolean(System.getProperty(`"ikaris.simdMapRendering`", `"true`"))) return ikarisMatchFast(`$2, `$3, `$4);", 1)
                 if ($mNew -ne $m) {
                     $mNew = [regex]::Replace($mNew, '(public\s+(?:final\s+)?class\s+MapPalette\s*\{)', "`$1`n    $lutField", 1)
@@ -211,14 +217,14 @@ try {
     if (-not $apiJar) {
         throw "No publishable Leaf API JAR was produced in $apiLibDir."
     }
-    Copy-Item -Force $apiJar.FullName "../dist/ikaris-api-1.1.7.jar"
+    Copy-Item -Force $apiJar.FullName "../dist/ikaris-api-1.1.9.jar"
     if (Test-Path (Join-Path $Root "launch")) { Copy-Item -Recurse -Force (Join-Path $Root "launch/*") "../dist/" }
 
     $serverOutput = Join-Path $Root "dist/ikaris-server.jar"
-    $apiOutput = Join-Path $Root "dist/ikaris-api-1.1.7.jar"
+    $apiOutput = Join-Path $Root "dist/ikaris-api-1.1.9.jar"
     if (-not (Test-Path $serverOutput) -or (Get-Item $serverOutput).Length -le 0) { throw "Server JAR output is missing or empty." }
     if (-not (Test-Path $apiOutput) -or (Get-Item $apiOutput).Length -le 0) { throw "API JAR output is missing or empty." }
-    Write-Host "Done! Built ..\dist\ikaris-server.jar and ..\dist\ikaris-api-1.1.7.jar (Leaf 26.3 + IkarisMC)" -ForegroundColor Green
+    Write-Host "Done! Built ..\dist\ikaris-server.jar and ..\dist\ikaris-api-1.1.9.jar (Leaf 26.3 + IkarisMC)" -ForegroundColor Green
 } finally {
     Pop-Location
 }

@@ -5,7 +5,6 @@ import com.ikaris.core.concurrent.IkarisPerformanceMonitor;
 import com.ikaris.core.config.IkarisConfig;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
-import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.command.Command;
@@ -57,6 +56,7 @@ public final class IkarisEntityManager {
     private static final NamespacedKey PAUSED_KEY = new NamespacedKey("ikaris", "ai_paused");
     private static final Map<UUID, long[]> stuckTracker = new ConcurrentHashMap<>();
     private static volatile long lastScanMs = 0L;
+    private static long scanGeneration = 0L;
 
     private IkarisEntityManager() {}
 
@@ -81,6 +81,13 @@ public final class IkarisEntityManager {
                 || mob instanceof Boss || (mob instanceof Tameable t && t.isTamed());
     }
 
+    public static void clear() {
+        pendingPause.clear();
+        pendingWake.clear();
+        pendingStopPath.clear();
+        stuckTracker.clear();
+    }
+
     public static void tick() {
         if (!IkarisConfig.entityAiOptimizer()) {
             pendingPause.clear();
@@ -100,7 +107,7 @@ public final class IkarisEntityManager {
             return;
         }
         checkLoaded = true;
-        int budget = MAX_COMMITS_PER_TICK;
+        int budget = com.ikaris.core.concurrent.IkarisTickBudget.scaledBudget(MAX_COMMITS_PER_TICK, 25);
         Mob mob;
         while (budget > 0 && (mob = pendingWake.poll()) != null) {
             budget--;
@@ -119,7 +126,10 @@ public final class IkarisEntityManager {
                 mob.getPathfinder().stopPathfinding();
             }
         }
-        if (Bukkit.getOnlinePlayers().isEmpty() || IkarisPerformanceMonitor.isSaveSmoothingActive()
+        if (Bukkit.getOnlinePlayers().isEmpty()
+                || IkarisPerformanceMonitor.isSaveSmoothingActive()
+                || com.ikaris.core.concurrent.IkarisBurstGuard.isBurstActive()
+                || com.ikaris.core.concurrent.IkarisMemoryGuard.isPressureHigh()
                 || IkarisExecutors.isBackgroundThrottled()) return;
 
         double mspt = Bukkit.getAverageTickTime();
@@ -143,11 +153,12 @@ public final class IkarisEntityManager {
         // Bukkit world/entity access and snapshot creation deliberately remain on
         // the primary thread. Worker threads below only inspect primitive snapshots.
         record WorldBatch(double[] pCoords, Mob[] mobs, UUID[] mobIds, double[] mCoords,
-                          boolean[] aware, boolean[] exempt, boolean[] ours, boolean[] villager, boolean[] boxed, boolean[] hasPath,
-                          int[] inChunkIndex) {}
+                          boolean[] aware, boolean[] exempt, boolean[] ours, boolean[] villager,
+                          boolean[] boxed, double[] hostileCoords, boolean[] hasPath, int[] inChunkIndex) {}
         List<WorldBatch> batches = new ArrayList<>();
         boolean boxCheck = IkarisConfig.villagerBoxAiPause();
         boolean stuckCheck = IkarisConfig.stuckMobAiBackoff();
+        final long currentGen = ++scanGeneration;
 
         for (World world : Bukkit.getWorlds()) {
             List<Player> players = world.getPlayers();
@@ -179,7 +190,9 @@ public final class IkarisEntityManager {
             boolean[] boxed = new boolean[count];
             boolean[] hasPath = new boolean[count];
             int[] inChunkIndex = new int[count];
-            Map<Long, Integer> chunkCounts = new HashMap<>();
+            double[] hostileScratch = new double[count * 3];
+            int hostileCount = 0;
+            Map<Long, Integer> chunkCounts = new HashMap<>(Math.max(16, count / 4));
 
             for (int i = 0; i < count; i++) {
                 Mob current = mobs[i];
@@ -195,8 +208,19 @@ public final class IkarisEntityManager {
                 ours[i] = current.getPersistentDataContainer().has(PAUSED_KEY, PersistentDataType.BYTE);
                 // Never pause leashed, ridden/riding, tamed or boss mobs.
                 exempt[i] = exemptMob(current);
-                villagers[i] = current instanceof Villager;
-                boxed[i] = boxCheck && villagers[i] && isBoxedVillager(current.getLocation());
+                if (current instanceof Villager v) {
+                    villagers[i] = true;
+                    // Only pause boxed trading-hall villagers with a profession (keep iron-farm / jobless villagers active).
+                    Villager.Profession prof = v.getProfession();
+                    boolean isTrader = prof != Villager.Profession.NONE && prof != Villager.Profession.NITWIT;
+                    boxed[i] = boxCheck && isTrader && isBoxedVillager(world, x, y, z);
+                } else if (current instanceof org.bukkit.entity.Monster) {
+                    int hIdx = hostileCount * 3;
+                    hostileScratch[hIdx] = x;
+                    hostileScratch[hIdx + 1] = y;
+                    hostileScratch[hIdx + 2] = z;
+                    hostileCount++;
+                }
                 hasPath[i] = stuckCheck && aware[i] && !villagers[i] && current.getPathfinder().hasPath();
 
                 int chunkX = ((int) Math.floor(x)) >> 4;
@@ -204,8 +228,11 @@ public final class IkarisEntityManager {
                 long key = (((long) chunkX) << 32) | (chunkZ & 0xffffffffL);
                 inChunkIndex[i] = chunkCounts.merge(key, 1, Integer::sum);
             }
+            double[] hostileCoords = hostileCount == 0
+                    ? EMPTY_DOUBLES
+                    : java.util.Arrays.copyOf(hostileScratch, hostileCount * 3);
             batches.add(new WorldBatch(playerCoords, mobs, mobIds, mobCoords, aware, exempt, ours,
-                    villagers, boxed, hasPath, inChunkIndex));
+                    villagers, boxed, hostileCoords, hasPath, inChunkIndex));
         }
 
         if (batches.isEmpty()) {
@@ -215,27 +242,31 @@ public final class IkarisEntityManager {
             return;
         }
 
-        final double range = IkarisConfig.entityActivationRange();
+        final double range = com.ikaris.core.concurrent.IkarisEntityBudget.effectiveMobRange(IkarisConfig.entityActivationRange());
         final double rangeSq = range * range;
-        final double villagerRange = IkarisConfig.villagerActivationRange();
+        final double villagerRange = com.ikaris.core.concurrent.IkarisEntityBudget.effectiveVillagerRange(IkarisConfig.villagerActivationRange());
         final double villagerRangeSq = villagerRange * villagerRange;
         final int denseCap = IkarisConfig.denseMobAiCapPerChunk();
         final AtomicInteger throttled = new AtomicInteger();
-        final int total = batches.stream().mapToInt(batch -> batch.mobs().length).sum();
-        final int globalSliceSize = Math.max(SLICE_SIZE, (total + 127) / 128);
-        List<CompletableFuture<Void>> tasks = new ArrayList<>();
+        int totalSum = 0;
+        for (WorldBatch batch : batches) totalSum += batch.mobs().length;
+        final int total = totalSum;
+        // Scale slice count to actual worker pool size (avoids excessive CompletableFuture overhead on 1-2 vCPU hosts).
+        final int targetSlices = Math.max(1, IkarisExecutors.workerCount() * 4);
+        final int globalSliceSize = Math.max(SLICE_SIZE, (total + targetSlices - 1) / targetSlices);
+        List<CompletableFuture<Void>> tasks = new ArrayList<>(targetSlices + batches.size());
 
         // Submit independent slices directly. Do not submit child tasks from a
         // worker and then join them: that pattern deadlocks a one-thread budget.
         for (WorldBatch batch : batches) {
             int count = batch.mobs().length;
-            int sliceSize = globalSliceSize;
-            for (int start = 0; start < count; start += sliceSize) {
+            for (int start = 0; start < count; start += globalSliceSize) {
                 final int from = start;
-                final int to = Math.min(count, start + sliceSize);
+                final int to = Math.min(count, start + globalSliceSize);
                 tasks.add(IkarisExecutors.runWorker(() -> {
                     double[] playerCoords = batch.pCoords();
                     double[] mobCoords = batch.mCoords();
+                    double[] hostileCoords = batch.hostileCoords();
                     for (int i = from; i < to; i++) {
                         int index = i * 3;
                         double x = mobCoords[index];
@@ -256,7 +287,8 @@ public final class IkarisEntityManager {
                         if (batch.exempt()[i] && !batch.ours()[i]) continue;
                         // A mob that is unaware but not paused by us belongs to another plugin: leave it alone.
                         if (!batch.aware()[i] && !batch.ours()[i]) continue;
-                        boolean shouldPause = !batch.exempt()[i] && !nearVillager && (batch.boxed()[i]
+                        boolean boxedSafeToPause = batch.boxed()[i] && !hasNearbyHostile(hostileCoords, x, y, z);
+                        boolean shouldPause = !batch.exempt()[i] && !nearVillager && (boxedSafeToPause
                                 || minDistanceSq > limitSq
                                 || (denseCapActive && batch.inChunkIndex()[i] > denseCap));
                         if (shouldPause) {
@@ -269,7 +301,8 @@ public final class IkarisEntityManager {
                                     | (((long) ((int) Math.floor(y) & 0xFFF)) << 26)
                                     | ((long) ((int) Math.floor(z) & 0x3FFFFFF));
                             UUID id = batch.mobIds()[i];
-                            long[] state = stuckTracker.computeIfAbsent(id, ignored -> new long[]{packedPos, 0L});
+                            long[] state = stuckTracker.computeIfAbsent(id, ignored -> new long[]{packedPos, 0L, currentGen});
+                            state[2] = currentGen;
                             if (state[0] == packedPos) {
                                 state[1]++;
                                 if (state[1] >= 2L) {
@@ -289,7 +322,9 @@ public final class IkarisEntityManager {
         CompletableFuture.allOf(tasks.toArray(new CompletableFuture[0])).whenComplete((ignored, failure) -> {
             LAST_TOTAL.set(total);
             LAST_THROTTLED.set(throttled.get());
-            if (stuckTracker.size() > 4096) stuckTracker.clear();
+            if (stuckTracker.size() > 2048) {
+                stuckTracker.entrySet().removeIf(entry -> currentGen - entry.getValue()[2] > 3L);
+            }
             if (failure != null) {
                 // This optimizer is optional; queue saturation skips a scan rather
                 // than running extra work on the server thread.
@@ -300,15 +335,34 @@ public final class IkarisEntityManager {
         });
     }
 
-    private static boolean isBoxedVillager(Location loc) {
-        Block feet = loc.getBlock();
-        Block head = feet.getRelative(0, 1, 0);
+    private static final double[] EMPTY_DOUBLES = new double[0];
+
+    /** Preserves iron farms and zombie-scare setups by keeping villagers active when a hostile mob is within 16 blocks. */
+    private static boolean hasNearbyHostile(double[] hostileCoords, double x, double y, double z) {
+        final double radiusSq = 256.0D; // 16 blocks
+        for (int j = 0; j < hostileCoords.length; j += 3) {
+            double dx = hostileCoords[j] - x;
+            if (Math.abs(dx) > 16.0D) continue;
+            double dz = hostileCoords[j + 2] - z;
+            if (Math.abs(dz) > 16.0D) continue;
+            double dy = hostileCoords[j + 1] - y;
+            if (dx * dx + dy * dy + dz * dz <= radiusSq) return true;
+        }
+        return false;
+    }
+
+    private static boolean isBoxedVillager(World world, double x, double y, double z) {
+        int bx = (int) Math.floor(x);
+        int by = (int) Math.floor(y);
+        int bz = (int) Math.floor(z);
         int blockedSides = 0;
         int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
         for (int[] d : dirs) {
-            if (!loc.getWorld().isChunkLoaded((feet.getX() + d[0]) >> 4, (feet.getZ() + d[1]) >> 4)) return false;
-            Block adjFeet = feet.getRelative(d[0], 0, d[1]);
-            Block adjHead = head.getRelative(d[0], 0, d[1]);
+            int nx = bx + d[0];
+            int nz = bz + d[1];
+            if (!world.isChunkLoaded(nx >> 4, nz >> 4)) return false;
+            Block adjFeet = world.getBlockAt(nx, by, nz);
+            Block adjHead = world.getBlockAt(nx, by + 1, nz);
             if (!adjFeet.isPassable() || !adjHead.isPassable()) {
                 blockedSides++;
             }

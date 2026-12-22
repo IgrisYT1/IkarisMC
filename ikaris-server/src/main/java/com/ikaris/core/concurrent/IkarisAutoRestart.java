@@ -37,6 +37,8 @@ public final class IkarisAutoRestart {
         Bukkit.getScheduler().runTaskTimer(plugin, IkarisAutoRestart::tick, 100L, 20L);
     }
 
+    private static final int[] ANNOUNCEMENT_MARKS = {1800, 900, 600, 300, 60, 30, 10, 5, 3, 2, 1};
+
     private static void tick() {
         int hours = IkarisConfig.autoRestartHours();
         if (hours != previousHours) {
@@ -64,11 +66,22 @@ public final class IkarisAutoRestart {
         }
 
         int sec = (int) remainingSec;
-        if (sec == 1800 || sec == 900 || sec == 600 || sec == 300 || sec == 60 || sec == 30 || sec == 10 || sec == 5 || sec <= 3) {
-            if (ANNOUNCED_MARKS.add(sec)) {
-                String msg = ChatColor.GOLD + "[IkarisMC] " + ChatColor.YELLOW
-                        + "Scheduled server restart in " + ChatColor.RED + formatDuration(sec) + ChatColor.YELLOW + ".";
-                Bukkit.broadcastMessage(msg);
+        for (int mark : ANNOUNCEMENT_MARKS) {
+            if (sec <= mark && ANNOUNCED_MARKS.add(mark)) {
+                // Only broadcast the tightest newly-crossed milestone (skip older ones if a boot/reload jumped in late)
+                boolean isTightest = true;
+                for (int lower : ANNOUNCEMENT_MARKS) {
+                    if (lower < mark && sec <= lower) {
+                        ANNOUNCED_MARKS.add(lower);
+                        isTightest = false;
+                    }
+                }
+                if (isTightest) {
+                    String msg = ChatColor.GOLD + "[IkarisMC] " + ChatColor.YELLOW
+                            + "Scheduled server restart in " + ChatColor.RED + formatDuration(sec) + ChatColor.YELLOW + ".";
+                    Bukkit.broadcastMessage(msg);
+                }
+                break;
             }
         }
 
@@ -84,8 +97,10 @@ public final class IkarisAutoRestart {
         bar.setTitle(ChatColor.YELLOW + "Server restarting in " + ChatColor.RED + formatDuration(sec));
         bar.setColor(sec <= 300 ? BarColor.RED : BarColor.YELLOW);
         bar.setProgress(Math.max(0.0, Math.min(1.0, sec / (double) COUNTDOWN_SECONDS)));
+        java.util.Set<Player> current = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        current.addAll(bar.getPlayers());
         for (Player p : Bukkit.getOnlinePlayers()) {
-            if (!bar.getPlayers().contains(p)) {
+            if (!current.contains(p)) {
                 bar.addPlayer(p);
             }
         }

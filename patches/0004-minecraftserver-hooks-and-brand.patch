@@ -1,0 +1,35 @@
+--- a/leaf-server/src/minecraft/java/net/minecraft/server/MinecraftServer.java
++++ b/leaf-server/src/minecraft/java/net/minecraft/server/MinecraftServer.java
+@@ -721,6 +721,7 @@
+         io.papermc.paper.plugin.lifecycle.event.LifecycleEventRunner.INSTANCE.callReloadableRegistrarEvent(io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents.COMMANDS, io.papermc.paper.command.brigadier.PaperCommands.INSTANCE, org.bukkit.plugin.Plugin.class, io.papermc.paper.plugin.lifecycle.event.registrar.ReloadableRegistrarEvent.Cause.INITIAL); // Paper - call commands event for regular plugins
+         this.server.getCommandMap().registerServerAliases(); // Paper - relocate initial CommandMap#registerServerAliases() call
+         ((org.bukkit.craftbukkit.help.SimpleHelpMap) this.server.getHelpMap()).initializeCommands();
++        com.ikaris.core.IkarisServerHooks.onServerStarted();
+         this.server.getPluginManager().callEvent(new org.bukkit.event.server.ServerLoadEvent(org.bukkit.event.server.ServerLoadEvent.LoadType.STARTUP));
+         this.connection.acceptConnections();
+     }
+@@ -1068,6 +1069,7 @@
+     // CraftBukkit end
+ 
+     protected void stopServer() {
++        com.ikaris.core.IkarisServerHooks.onServerShutdown();
+         if (Thread.currentThread() == this.serverThread) this.executeAllRecentInternalTasks(); // Paper - execute tasks on stop
+         // CraftBukkit start - prevent double stopping on multiple threads
+         synchronized (this.stopLock) {
+@@ -1675,6 +1677,7 @@
+     }
+ 
+     protected void tickServer(final BooleanSupplier haveTime) {
++        com.ikaris.core.IkarisServerHooks.onServerTick();
+         org.spigotmc.WatchdogThread.tick(); // Spigot
+         long nano = Util.getNanos();
+         int emptyTickThreshold = this.pauseWhenEmptySeconds() * 20;
+@@ -2108,7 +2111,7 @@
+     }
+ 
+     public String getServerModName() {
+-        return org.dreeam.leaf.config.modules.misc.ServerBrand.serverModName; // Paper // Leaf - Configurable server mod name
++        return "IkarisMC"; // IkarisMC
+     }
+ 
+     public ServerClockManager clockManager() {

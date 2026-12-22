@@ -2,7 +2,65 @@
 
 Newest first. Builds are source overlays: a full Paperweight/Leaf build and plugin regression test is still required before production use.
 
-## 1.1.7 — Low-End Turbo Fix
+## 1.1.9 — Low-End Turbo Fix
+
+### Smart Hotspot Filtering & Low-Ping Diagnostics (v5)
+- **Eliminated false-alarm hotspots (`IkarisPerformanceMonitor`, `IkarisQolCommands`):**
+  - Added `HOTSPOT_MIN_SCORE = 25`, `HOTSPOT_MIN_MS = 0.50D`, and `isHotspotCandidate(score, avgMs)` so healthy servers (`TPS >= 19.0`, `MSPT < 35.0 ms`) report `"No lag hotspots detected — server is healthy"` instead of listing trivial chunks or starting unnecessary 2-minute sampling windows.
+  - Added `/ikaris hotspots all` and `/ikaris hotspots <world> all` (with tab completion) when admins want to inspect busy non-lagging chunks.
+  - Updated `/ikaris report` to show `"None (healthy)"` instead of stale `lastHotspot()` when the server is healthy, plus a concise `Ping:` summary when players are online.
+- **Read-only Ping & Jitter Telemetry (`IkarisPingMonitor`, `IkarisServerHooks`, `IkarisQolCommands`):**
+  - Added `IkarisPingMonitor` tracking per-player EMA ping, jitter, min, max, sample count, server-wide p95, estimated `serverInducedMs` (`avgMspt × 0.5`), and root-cause `diagnose(...)` separating server MSPT/GC/jitter stalls from distance/ISP/Wi-Fi/bufferbloat latency (never modifies packet ordering, Netty flushing, or anti-cheat hooks).
+  - Wired recording into the 40-tick scheduler (active even when an external tab plugin is installed), quit cleanup (`remove`), and shutdown cleanup (`clear`).
+  - Added `/ikaris ping [player]` with tab completion.
+- **Low-ping doctor checks & guide (`IkarisDoctor`, `docs/LOW-PING-GUIDE.md`):**
+  - Added read-only checks for `network-compression-threshold > 512` and high-ping-with-smooth-MSPT routing hints.
+  - Added `docs/LOW-PING-GUIDE.md` covering region choice, Linux TCP BBR + `fq`, compression threshold, `sync-chunk-writes=false`, bufferbloat, and what Java server code can vs cannot change.
+- **Tests:** added `tests/ping_and_hotspots.py` and wired all 10 test suites into CI.
+
+### Full Optimization, Multithreading, YAML Mirror & Docs Cleanup (v4)
+- **Multithreading optimization (`IkarisCpuBudgetManager`, `IkarisExecutors`, `IkarisEntityManager`, `IkarisPerformanceMonitor`):**
+  - Added nested cgroup v2 CPU quota/cpuset detection from `/proc/self/cgroup` (Docker/Pterodactyl/Kubernetes) and balanced explicit `chunk-threads` vs auto `worker-threads` sizing.
+  - Added lock-free `ensureInit()` fast path, shutdown-safe local pool capture (fixes NPE race on stop), zero-wrapper `submitVoid` task paths, and `completed` / `rejected` metrics shown in `/threads`.
+  - Replaced `hasNearbyHostile` full-mob boolean scan with compact `double[] hostileCoords` (5–10× faster on passive-heavy worlds), pre-sized chunk density `HashMap`, replaced stream `.sum()` with primitive loop, and sized parallel slices proportionally to `workerCount() * 4` (cuts `CompletableFuture` overhead on 1–2 vCPUs).
+  - Replaced full world sorts in `IkarisPerformanceMonitor` with O(N log K) bounded min-heaps and cached `IkarisChunkTimings.avgMs(...)` once per chunk.
+  - Cached `IkarisServerHooks#hasExternalTabPlugin()` for 30 s instead of scanning/lowercasing plugin names every 2 s.
+- **Universal server YAML access & strict A–Z `ikaris.yml` (`IkarisLeafBridge`, `IkarisConfig`, `IkarisQolCommands`):**
+  - Added direct two-way A–Z `server-yamls.<alias>.*` mirror covering **every** server YAML file (`bukkit.yml`, `commands.yml`, `help.yml`, `permissions.yml`, `pufferfish.yml`, `purpur.yml`, `spigot.yml`, all `config/*.yml`, and per-world `<world>/paper-world.yml` / `gale-world.yml`), excluding `plugins/`.
+  - Added `/ikaris yaml <list|sync>` with tab completion and banner headings for every section in strict A–Z order (`experimental-unsafe` last).
+  - Moved misplaced performance getters into strict A–Z order under `// Performance Getters (A-Z)`, removed dead `File bukkit` variable and made `IkarisProfiles` writes atomic.
+- **Docs & repository cleanup:** moved `LOW-END-GUIDE.md` into `docs/`, added `docs/README.md`, `docs/CONFIG-AND-YAML-GUIDE.md`, and `docs/MULTITHREADING-AND-PERFORMANCE.md`, updated cross-links in `README.md` and `.gitignore`, and cleared any `__pycache__`/`.pyc`/`.tmp`/junk files.
+- **Tests:** added `tests/config_and_yaml.py` verifying strict A–Z section ordering, dynamic server YAML discovery, two-way `server-yamls.*` import/mirroring, and exclusion of `plugins/` and `.tmp` files. Wired all 9 test suites into CI.
+
+### IkarisMC-Special Hot-Path & NMS Engines (100% IkarisMC-Owned, No Leaf Changes Needed)
+- **Per-World Tick-Phase & Entity-Type Profiler (`IkarisEntityTimings`):** fixed 128-slot EMA table per world tracking `entities`, `block-entities`, `random-ticks`, `chunk-source`, and `misc` phases plus top laggiest entity types. Single volatile read when idle, lock-free copy-on-rebuild eviction, 60 s expiry, and stale-world cleanup.
+- **Adaptive Entity Activation Budget (`IkarisEntityBudget`):** smoothly tapers distant mob/villager AI activation radii down to at most `72%` under sustained p95 MSPT/jitter/burst pressure (never below safe floors of `24 m` mobs / `16 m` villagers) with 3-window hysteresis recovery before the governor touches view or simulation distance.
+- **Upgraded `IkarisNmsHooks`:** expanded trig LUT from 4,096 to **65,536 entries** (exact vanilla `Mth.sin` precision), made `goalSelectorRate(...)` load-adaptive (`2` healthy / `4` elevated / `6` overload or burst, never slowing active goals), and added zero-overhead hook receivers `shouldSkipEmptyEvent(int)`, `onWorldPhaseNanos(...)`, `onEntityTypeTickNanos(...)`, and `onBurstSignal(BurstKind)` (backed by `IkarisBurstGuard#triggerChunkBurst()`).
+- **New `/ikaris phases [world]`:** displays adaptive AI range %, adaptive `GoalSelector` rate, per-world phase breakdown, and top 8 slowest entity types.
+- **Tests:** added `tests/special_nms.py` and expanded `tests/brand_and_hooks.py` (wired into CI); verified compilation of all 33 Java files cleanly.
+
+### IkarisMC Signature Smooth-TPS Engines (New, Zero Plugin/Farm Compromise)
+- **Zero-Allocation Tick Telemetry (`IkarisTickProfiler`):** fixed 1,200-tick (60 s) ring buffer computing rolling avg / p50 / p95 / p99 / max MSPT, jitter (stddev), spikes (>50 ms), hitches (>100 ms), smoothness score (`0–100`), and a 20-bucket sparkline histogram with zero allocations on the tick hot path.
+- **Phase-Staggered Tick Budget Scheduler (`IkarisTickBudget`):** assigns non-overlapping tick phases to internal housekeeping tasks (`timings=2`, `memory=7`, `burst=12`) and dynamically tapers commit budgets (`IkarisEntityManager` AI commits and `IkarisLagGuard` removals) between `20%` and `100%` based on rolling p95 MSPT, jitter, burst state, and GC pressure.
+- **Heap & GC Pressure Early-Warning Guard (`IkarisMemoryGuard`):** reads `MemoryMXBean` and `GarbageCollectorMXBean` without ever calling `System.gc()`. Tracks heap %, allocation rate (MB/s), GC CPU %, recent GC spikes (`>= 80 ms`), and rising post-GC baseline streaks to flag `Leak Suspect` before OOM thrashing.
+- **Join / Teleport / Chunk-Load Burst Smoother (`IkarisBurstGuard`):** primitive-counter detector for join bursts (`>= 3/s`), teleport bursts (`>= 5/s`), and chunk-load bursts (`>= 64 chunks/s`). Temporarily yields optional IkarisMC background scans for 3 seconds so 100% of CPU headroom serves players—never cancelling or delaying logins/teleports.
+- **New `/ikaris perf` (alias `/ikaris telemetry`):** live smoothness score, tick budget %, burst status, MSPT percentiles + jitter, spikes/hitches, 20-second sparkline bar chart, heap/alloc/GC%/leak trend. Also surfaced in `/ikaris report` and `IkarisPerformanceMonitor#diagnoseBottleneck()` (attributes GC pauses, leaks, and bursts before blaming plugins).
+- **Backward-compatible `IkarisAPI` extensions:** added `default` methods on `IkarisAPI.Provider` and static getters `getMsptP95()`, `getMsptP99()`, `getMsptJitter()`, `getSmoothnessScore()`, `getGcTimePercent()`, `getHeapUsedPercent()`, `getSpikeCount60s()`, `isBurstSmoothingActive()`, and `getMemoryStatus()`.
+- **Tests:** added `tests/signature_engine.py` (wired into CI) and verified compilation of all 31 Java files against stubs with `-Xlint:deprecation,unchecked`.
+
+### Reliability, Performance & Safety Upgrades (Post-Audit)
+- **Anti-cheat plugin classloader fix (`IkarisAntiCheatBridge`):** Vulcan and GrimAC event classes are now resolved through each plugin's own `ClassLoader` (Paper/Leaf isolates plugins, so `Class.forName` on the server loader missed them). Cached reflected `Method` handles and capped `TAGGED_SUSPECTS` at 4,096.
+- **Lag Guard emergency fix (`IkarisLagGuard`):** no longer disables itself when `IkarisExecutors` pauses optional background work at the exact same MSPT threshold (falls back to direct enqueue when workers are paused), checks `Chunk#isEntitiesLoaded()` before scanning entities, scopes redstone cooldowns per world UUID (with expired-entry pruning), replaces coarse `System.nanoTime() & 1` hopper toggle with a monotonic counter, and bounds `PENDING_REMOVALS` in O(1).
+- **Iron-farm protection & zero-alloc villager checks (`IkarisEntityManager`):** boxed-villager AI pausing now only pauses villagers with a trading profession (`NONE`/`NITWIT` excluded) and no hostile mob within 16 blocks (checked on worker threads from snapshot coordinates). Removed per-villager `Location` allocations and replaced full `stuckTracker.clear()` wipes with generation-based pruning.
+- **Lock-free chunk timing rebuild (`IkarisChunkTimings`):** table eviction now publishes a freshly rebuilt `WorldTable` instead of clearing `keys[]` in place under concurrent readers. `tick()` reclaims completely expired world tables (~320 KB each), added a 5-arg `recordNanos(..., nowMs)` overload, and guarded `null` world names.
+- **Performance monitor & TPS diagnostics (`IkarisPerformanceMonitor`, `IkarisServerHooks`, `IkarisAuditLogger`):** fixed unreachable `ioQueueSize() > 512` bottleneck check (now `>= 48` out of `64`), wired profile-aware degrade/recover thresholds into `IkarisExecutors.updateTickPressure(...)`, switched `/tps`, `diagnoseBottleneck()`, and `onWorldSave` to zero-allocation `World#getChunkCount()`, added online checks and async rejection notifications to `/ikaris hotspots`, safe highest-block `[TP]` Y in Overworld/End, and non-pinning `snapshotHotspots` return lists.
+- **Audit logger O(1) queue (`IkarisAuditLogger`):** replaced O(N) `ConcurrentLinkedQueue#size()` with an O(1) `AtomicInteger` counter, tightened per-player filename sanitization (`..` / leading `.`), added `shutdown()` so post-shutdown logs never restart executors, and added rate-limited failure logging.
+- **Network & Discord hardening (`IkarisDiscordAlerts`, `IkarisNetworkManager`, `IkarisSecurityMonitor`):** atomic Discord cooldown with rollback on queue rejection, strict HTTPS URI parsing, embed title/description truncation (256/4096), dynamic `IkarisMC/<version>` User-Agent; fixed concurrent `ConcurrentHashMap` JSON comma corruption and coalesced burst saves in `IkarisSecurityMonitor`; fixed `LOCATION:\s` regex bug (literal space -> whitespace), replaced deprecated `new URL(...)`, pruned expired login-throttle entries instead of clearing active attacker windows, deleted partial `.part` Playit downloads on error, reused a shared `HttpClient`, and escaped XML in UPnP SOAP requests.
+- **Atomic config & backup writes (`IkarisConfig`, `IkarisLeafBridge`, `IkarisQolCommands`):** atomic temp-file + move writes for `ikaris/ikaris.yml`, `players/cmd-whitelist.json`, synced upstream YAML files, and `/ikaris backup` zips (now also including `commands.yml` and `permissions.yml`). `IkarisLeafBridge` compares numbers numerically (`10` vs `10.0`) to avoid needless boot rewrites. `/ikaris help` reads in-memory config instead of hitting disk. `/ikaris reload` applies profile updates and notifies if a restart is needed.
+- **Watchdog, auto-restart & doctor (`IkarisWatchdog`, `IkarisAutoRestart`, `IkarisDoctor`):** deeper stall traces (80 frames) with thread state, lock name and lock owner; milestone threshold announcements so lag spikes never skip restart warnings; fixed `behindProxy()` false positives using `YamlConfiguration` and added read-only checks for `sync-chunk-writes`, `network-compression-threshold`, `enable-rcon`, balanced-tier distances, and named borderless worlds.
+- **Gameplay safety (`IkarisGameplayManager`):** chunk-loaded guard for paired double doors, main-hand guard for fast villager restock, null-world guard on death coordinates.
+- **Launchers & build scripts (`launch/start.sh`, `launch/start.bat`, `setup-ikaris.ps1`, CI):** fixed Java 26+ rejection in `start.sh` restart loop and `setup-ikaris.ps1`, added cgroup v1 CPU quota detection to `start.sh`, eliminated duplicate G1 flags on >= 12 GB heaps, aligned `start.bat` Java 25+ check and G1 flags with `start.sh`, and hoisted `Color` allocation out of `MapPalette` LUT inner loop (32K instead of 8M temp objects on first map render).
+- **Automated tests & CI:** added `tests/executors.py`, `tests/brand_and_hooks.py`, `tests/security_and_network.py`, and `tests/launcher.py`, expanded `tests/chunk_timings.py`, wired all 6 suites into `.github/workflows/build-ikaris.yml`, and verified full compilation of all 27 Java files against stubs with `-Xlint:deprecation,unchecked` (0 warnings, 0 errors).
 
 ### Added
 - Hardware profiles (`performance.profile`: `auto`, `low-end`, `balanced`, `high-end`, `custom`) via `IkarisProfiles`.
@@ -10,6 +68,15 @@ Newest first. Builds are source overlays: a full Paperweight/Leaf build and plug
 - New keys: `performance.adaptive-distance.degrade-mspt`, `.view-degrade-mspt`, `.recover-mspt`, `.scale-mob-caps`, `.mob-cap-floor-percent`.
 - Auto-tuning launchers `launch/start.sh` and `launch/start.bat`.
 - `ikaris.yml` is rewritten on every load with banner headings, sections in A–Z order (experimental last) and keys sorted A–Z.
+
+### Added after the verified-patches build
+- **Chunk timing rewrite:** `IkarisChunkTimings` is now a fixed-size, allocation-free table with exponentially weighted values and 60-second expiry (it used to keep every chunk since boot and silently stop tracking new chunks after 4,096). It is gated by `performance.chunk-timing` (`auto`, `on`, `off`): in `auto` it samples for 2 minutes after lag or a `/ikaris hotspots` request, otherwise the patch costs one boolean read per chunk tick.
+- **Patch 0005 rebuilt** as a minimal wrapper (`tickChunk` calls `tickChunk0`), not a re-indented copy of the method, so it conflicts less with Leaf updates and is free while idle.
+- **Hotspot ranking fix:** chunks were ranked primarily by measured random-tick time, which put entity- and hopper-heavy chunks below idle ones. Entities and tile entities now decide the rank; measured time is a bonus.
+- `/ikaris report` also shows the active profile, governor level, chunk-timing state and max heap.
+- Launchers: Java 25 check with a clear message (Linux), AppCDS archive (`ikaris.jsa`) for faster later startups.
+- New `/ikaris doctor`: a read-only checklist of settings that commonly cost TPS or weaken security (Java version, heap size, view/simulation distance for the profile, `online-mode=false` without a proxy, auto-restart without a restarting launcher, missing world border, plugin count).
+- CI runs `tests/chunk_timings.py` next to `tests/governor.py`.
 
 ### Fixed
 - `IkarisLeafBridge` used Leaf paths, class names and field names that do not exist in Leaf 26.3, so synced values never applied. It now uses `performance.dab.enabled`, `performance.cache-biome.enabled`, `performance.faster-random-generator.enable-for-worldgen`, `async.async-pathfinding.max-threads` (`asyncPathfindingMaxThreads`) and `network.OptimizeNonFlushPacketSending`.

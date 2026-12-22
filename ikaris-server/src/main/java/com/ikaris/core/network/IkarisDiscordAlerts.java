@@ -40,26 +40,29 @@ public final class IkarisDiscordAlerts {
     }
 
     public static void sendToUrl(String url, String alertKey, String title, String message, int colorRgb) {
-        if (url == null || url.isBlank() || !url.startsWith("https://")) return;
+        URI uri = parseWebhookUri(url);
+        if (uri == null || alertKey == null) return;
 
         long now = System.currentTimeMillis();
-        Long prev = LAST_SENT.get(alertKey);
-        if (prev != null && (now - prev) < COOLDOWN_MS) return;
         if (LAST_SENT.size() > 512) LAST_SENT.entrySet().removeIf(e -> (now - e.getValue()) >= COOLDOWN_MS);
-        LAST_SENT.put(alertKey, now);
+        boolean[] allowed = {false};
+        LAST_SENT.compute(alertKey, (k, prev) -> {
+            if (prev == null || (now - prev) >= COOLDOWN_MS) {
+                allowed[0] = true;
+                return now;
+            }
+            return prev;
+        });
+        if (!allowed[0]) return;
 
-        String payload = "{\"username\":\"IkarisMC Alerts\",\"embeds\":[{\"title\":\""
-                + escapeJson(title)
-                + "\",\"description\":\""
-                + escapeJson(message)
-                + "\",\"color\":" + colorRgb + "}]}";
+        String payload = buildPayload(title, message, colorRgb);
 
         IkarisExecutors.runIo(() -> {
             try {
-                HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                HttpRequest req = HttpRequest.newBuilder(uri)
                         .timeout(Duration.ofSeconds(10))
                         .header("Content-Type", "application/json")
-                        .header("User-Agent", "IkarisMC/1.1.7")
+                        .header("User-Agent", "IkarisMC/" + com.ikaris.core.IkarisBrand.VERSION)
                         .POST(HttpRequest.BodyPublishers.ofString(payload))
                         .build();
                 HttpResponse<Void> resp = CLIENT.send(req, HttpResponse.BodyHandlers.discarding());
@@ -69,10 +72,40 @@ public final class IkarisDiscordAlerts {
             } catch (Throwable t) {
                 LOGGER.warn("[IkarisMC Alerts] Failed to send webhook: {}", t.getMessage());
             }
+        }).whenComplete((ignored, failure) -> {
+            if (failure != null) LAST_SENT.remove(alertKey, now);
         });
     }
 
-    private static String escapeJson(String s) {
+    static URI parseWebhookUri(String url) {
+        if (url == null || url.isBlank()) return null;
+        try {
+            URI uri = URI.create(url.trim());
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getHost().isBlank()) {
+                return null;
+            }
+            return uri;
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    static String buildPayload(String title, String message, int colorRgb) {
+        String safeTitle = truncate(title, 256);
+        String safeMsg = truncate(message, 4096);
+        return "{\"username\":\"IkarisMC Alerts\",\"embeds\":[{\"title\":\""
+                + escapeJson(safeTitle)
+                + "\",\"description\":\""
+                + escapeJson(safeMsg)
+                + "\",\"color\":" + (colorRgb & 0xFFFFFF) + "}]}";
+    }
+
+    private static String truncate(String s, int max) {
+        if (s == null) return "";
+        return s.length() <= max ? s : s.substring(0, max - 3) + "...";
+    }
+
+    static String escapeJson(String s) {
         if (s == null) return "";
         StringBuilder sb = new StringBuilder(s.length() + 16);
         for (int i = 0; i < s.length(); i++) {

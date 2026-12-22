@@ -64,14 +64,17 @@ public final class IkarisPerformanceMonitor {
         double[] tpsArr = Bukkit.getTPS();
         double tps = tpsArr.length > 0 ? Math.min(20.0, tpsArr[0]) : 20.0;
         double mspt = Bukkit.getAverageTickTime();
-        IkarisExecutors.updateTickPressure(mspt, tps);
+        IkarisExecutors.updateTickPressure(mspt, tps,
+                Math.min(45.0D, IkarisConfig.adaptiveDegradeMspt() + 5.0D),
+                Math.min(32.0D, IkarisConfig.adaptiveRecoverMspt() + 2.0D));
         if (mspt > peakMspt) peakMspt = mspt;
 
         long now = System.currentTimeMillis();
         if (!IkarisConfig.tpsDropMonitor() || (tps >= 18.0 && mspt <= 45.0)) return;
-        if (now - lastDropLogMs < 10_000L || isSaveSmoothingActive()) return;
+        if (now - lastDropLogMs < 10_000L || isSaveSmoothingActive() || IkarisBurstGuard.isBurstActive()) return;
         if (!SCAN_IN_FLIGHT.compareAndSet(false, true)) return;
         lastDropLogMs = now;
+        IkarisChunkTimings.requestSampling(120_000L); // lag detected: start measuring chunk tick time
         try {
             scan(tps, mspt, !IkarisExecutors.isBackgroundThrottled());
         } catch (RuntimeException failure) {
@@ -121,11 +124,11 @@ public final class IkarisPerformanceMonitor {
         final int totalEntities = entities;
         Runnable report = () -> {
             try {
-                snapshots.sort(Comparator.comparingInt(ChunkEntitiesSnapshot::score).reversed());
-                int topN = Math.min(3, snapshots.size());
+                List<ChunkEntitiesSnapshot> topList = topKSnapshots(snapshots, 3);
+                int topN = topList.size();
                 StringBuilder top3 = new StringBuilder();
                 for (int i = 0; i < topN; i++) {
-                    ChunkEntitiesSnapshot s = snapshots.get(i);
+                    ChunkEntitiesSnapshot s = topList.get(i);
                     String dom = s.types().length > 0 ? dominantType(s.types()) : "TILES";
                     String entry = String.format("#%d:%s(%d,%d:%d %s,tiles=%d)",
                             i + 1, s.world(), s.x(), s.z(), s.types().length, dom, s.tileEntities());
@@ -169,23 +172,68 @@ public final class IkarisPerformanceMonitor {
                 .whenComplete((ignored, failure) -> SCAN_IN_FLIGHT.set(false));
     }
 
-    /** Snapshots loaded chunks on the calling tick thread and ranks the top 5 laggiest chunks on ikaris-worker-*. */
+    /** O(N log K) top-K selector by entity + tile-entity score. */
+    private static List<ChunkEntitiesSnapshot> topKSnapshots(List<ChunkEntitiesSnapshot> all, int k) {
+        if (all.isEmpty() || k <= 0) return List.of();
+        java.util.PriorityQueue<ChunkEntitiesSnapshot> heap = new java.util.PriorityQueue<>(
+                k + 1, Comparator.comparingInt(ChunkEntitiesSnapshot::score));
+        for (ChunkEntitiesSnapshot s : all) {
+            if (heap.size() < k) {
+                heap.offer(s);
+            } else if (s.score() > heap.peek().score()) {
+                heap.poll();
+                heap.offer(s);
+            }
+        }
+        List<ChunkEntitiesSnapshot> top = new ArrayList<>(heap);
+        top.sort(Comparator.comparingInt(ChunkEntitiesSnapshot::score).reversed());
+        return top;
+    }
+
+    private static final int HOTSPOT_MIN_SCORE = 25;
+    private static final double HOTSPOT_MIN_MS = 0.50D;
+
+    /** True when a chunk is heavy enough (entity/tile score or measured tick time) to be treated as a lag hotspot. */
+    public static boolean isHotspotCandidate(int score, double avgMs) {
+        return score >= HOTSPOT_MIN_SCORE || avgMs >= HOTSPOT_MIN_MS;
+    }
+
+    /** Snapshots loaded chunks on the calling tick thread and ranks lag hotspots on ikaris-chunk-*. */
     public static void sendTopHotspotsAsync(CommandSender sender, String worldName) {
+        sendTopHotspotsAsync(sender, worldName, false);
+    }
+
+    /**
+     * When {@code showAll} is false and the server is healthy (TPS &gt;= 19.0, MSPT &lt; 35 ms),
+     * only chunks exceeding {@link #HOTSPOT_MIN_SCORE} or {@link #HOTSPOT_MIN_MS} are listed as hotspots.
+     */
+    public static void sendTopHotspotsAsync(CommandSender sender, String worldName, boolean showAll) {
         if (IkarisExecutors.isBackgroundThrottled()) {
             sender.sendMessage(ChatColor.RED + "Hotspot scan is temporarily paused while the server recovers from tick overload.");
             return;
         }
+        double[] tpsArr = Bukkit.getTPS();
+        final double curTps = tpsArr.length > 0 ? Math.min(20.0D, tpsArr[0]) : 20.0D;
+        final double curMspt = Bukkit.getAverageTickTime();
+        final boolean serverHealthy = curTps >= 19.0D && curMspt < 35.0D;
+
         List<World> targetWorlds;
         if (worldName != null && !worldName.isBlank()) {
             World specific = Bukkit.getWorld(worldName);
             if (specific == null) {
-                String available = String.join(", ", Bukkit.getWorlds().stream().map(World::getName).toList());
-                sender.sendMessage(ChatColor.RED + "World '" + worldName + "' not found. Available: " + available);
+                java.util.StringJoiner joiner = new java.util.StringJoiner(", ");
+                for (World w : Bukkit.getWorlds()) joiner.add(w.getName());
+                sender.sendMessage(ChatColor.RED + "World '" + worldName + "' not found. Available: " + joiner);
                 return;
             }
             targetWorlds = List.of(specific);
         } else {
             targetWorlds = Bukkit.getWorlds();
+        }
+        boolean timingWasEmpty = !IkarisChunkTimings.hasData();
+        // Only start the 2-minute sampling window when server is lagging or admin explicitly asks for all chunks.
+        if (!serverHealthy || showAll) {
+            IkarisChunkTimings.requestSampling(120_000L);
         }
         List<ChunkEntitiesSnapshot> snapshots = new ArrayList<>();
         for (World w : targetWorlds) {
@@ -203,39 +251,78 @@ public final class IkarisPerformanceMonitor {
             }
         }
         IkarisExecutors.runChunk(() -> {
-            snapshots.sort(Comparator.comparingInt(ChunkEntitiesSnapshot::score).reversed());
-            int limit = Math.min(5, snapshots.size());
+            record RankedChunk(ChunkEntitiesSnapshot snap, double avgMs, double rank) {}
+            boolean hasTimings = IkarisChunkTimings.hasData();
+            // Entities and tile entities dominate chunk cost; measured random-tick time is added as a bonus
+            // (1 ms of random ticking counts as 1000 points). Lookup avgMs ONCE per chunk.
+            java.util.PriorityQueue<RankedChunk> heap = new java.util.PriorityQueue<>(
+                    6, Comparator.comparingDouble(RankedChunk::rank));
+            for (ChunkEntitiesSnapshot s : snapshots) {
+                double ms = hasTimings ? IkarisChunkTimings.avgMs(s.world(), s.x(), s.z()) : -1.0D;
+                if (!showAll && serverHealthy && !isHotspotCandidate(s.score(), ms)) continue;
+                double rank = s.score() + Math.max(0.0D, ms) * 1000.0D;
+                if (heap.size() < 5) {
+                    heap.offer(new RankedChunk(s, ms, rank));
+                } else if (rank > heap.peek().rank()) {
+                    heap.poll();
+                    heap.offer(new RankedChunk(s, ms, rank));
+                }
+            }
+            List<RankedChunk> ranked = new ArrayList<>(heap);
+            ranked.sort(Comparator.comparingDouble(RankedChunk::rank).reversed());
+            int limit = ranked.size();
             List<String> lines = new ArrayList<>(limit);
+            List<ChunkEntitiesSnapshot> topSnaps = new ArrayList<>(limit);
             for (int i = 0; i < limit; i++) {
-                ChunkEntitiesSnapshot snapshot = snapshots.get(i);
+                RankedChunk rc = ranked.get(i);
+                ChunkEntitiesSnapshot snapshot = rc.snap();
+                topSnaps.add(snapshot);
                 String dominant = snapshot.types().length > 0 ? dominantType(snapshot.types()) : "TILES";
-                lines.add(String.format("#%d %s (%d, %d) -> Entities: %d (%s) | Tiles: %d",
+                String msptTag = rc.avgMs() >= 0.0D ? String.format(" | %.2fms", rc.avgMs()) : "";
+                lines.add(String.format("#%d %s (%d, %d) -> Entities: %d (%s) | Tiles: %d%s",
                         i + 1, snapshot.world(), snapshot.x(), snapshot.z(),
-                        snapshot.types().length, dominant, snapshot.tileEntities()));
+                        snapshot.types().length, dominant, snapshot.tileEntities(), msptTag));
             }
             org.bukkit.plugin.Plugin plugin = IkarisServerHooks.internalPlugin();
             if (plugin == null || !plugin.isEnabled()) return;
             Bukkit.getScheduler().runTask(plugin, () -> {
+                if (sender instanceof org.bukkit.entity.Player pl && !pl.isOnline()) return;
                 String scope = (worldName != null && !worldName.isBlank()) ? " in " + worldName : " (all worlds)";
-                sender.sendMessage(ChatColor.AQUA + "IkarisMC Top " + limit + " Chunk Hotspots" + scope + ":");
                 if (limit == 0) {
-                    sender.sendMessage(ChatColor.GRAY + "No entities or tile entities loaded.");
+                    if (serverHealthy && !showAll) {
+                        sender.sendMessage(ChatColor.GREEN + String.format(
+                                "No lag hotspots detected%s — server is healthy (TPS: %.2f, MSPT: %.1fms).",
+                                scope, curTps, curMspt));
+                        sender.sendMessage(ChatColor.GRAY + "Use /ikaris hotspots all to inspect the busiest chunks anyway.");
+                    } else {
+                        sender.sendMessage(ChatColor.GRAY + "No loaded chunks with entities or tile entities" + scope + ".");
+                    }
                     return;
                 }
+                String label = (serverHealthy && showAll) ? " Busiest Chunks (non-lagging)" : " Top " + limit + " Chunk Hotspots";
+                sender.sendMessage(ChatColor.AQUA + String.format("IkarisMC%s%s | TPS: %.2f | MSPT: %.1fms:",
+                        label, scope, curTps, curMspt));
+                if (timingWasEmpty && IkarisChunkTimings.isSampling()) {
+                    sender.sendMessage(ChatColor.GRAY + "Chunk tick timing is now being sampled for 2 minutes; run this again for ms values.");
+                }
                 for (int i = 0; i < limit; i++) {
-                    ChunkEntitiesSnapshot snapshot = snapshots.get(i);
+                    ChunkEntitiesSnapshot snapshot = topSnaps.get(i);
                     int tpX = snapshot.x() * 16 + 8;
                     int tpZ = snapshot.z() * 16 + 8;
                     String line = ChatColor.YELLOW + lines.get(i) + " ";
                     if (sender instanceof org.bukkit.entity.Player player && player.getWorld().getName().equals(snapshot.world())) {
+                        World w = player.getWorld();
+                        int tpY = (w.getEnvironment() == World.Environment.NETHER)
+                                ? 100
+                                : Math.max(w.getMinHeight() + 1, w.getHighestBlockYAt(tpX, tpZ) + 1);
                         net.md_5.bungee.api.chat.TextComponent message = new net.md_5.bungee.api.chat.TextComponent(line);
                         net.md_5.bungee.api.chat.TextComponent teleport = new net.md_5.bungee.api.chat.TextComponent(ChatColor.GREEN + "[TP]");
                         teleport.setClickEvent(new net.md_5.bungee.api.chat.ClickEvent(
                                 net.md_5.bungee.api.chat.ClickEvent.Action.RUN_COMMAND,
-                                "/tp " + tpX + " 100 " + tpZ));
+                                "/tp " + tpX + " " + tpY + " " + tpZ));
                         teleport.setHoverEvent(new net.md_5.bungee.api.chat.HoverEvent(
                                 net.md_5.bungee.api.chat.HoverEvent.Action.SHOW_TEXT,
-                                new net.md_5.bungee.api.chat.ComponentBuilder("Click to teleport to (" + tpX + ", 100, " + tpZ + ")").create()));
+                                new net.md_5.bungee.api.chat.ComponentBuilder("Click to teleport to (" + tpX + ", " + tpY + ", " + tpZ + ")").create()));
                         message.addExtra(teleport);
                         player.spigot().sendMessage(message);
                     } else {
@@ -243,6 +330,16 @@ public final class IkarisPerformanceMonitor {
                     }
                 }
             });
+        }).whenComplete((ignored, failure) -> {
+            if (failure != null) {
+                org.bukkit.plugin.Plugin plugin = IkarisServerHooks.internalPlugin();
+                if (plugin != null && plugin.isEnabled()) {
+                    Bukkit.getScheduler().runTask(plugin, () -> {
+                        if (sender instanceof org.bukkit.entity.Player pl && !pl.isOnline()) return;
+                        sender.sendMessage(ChatColor.RED + "Hotspot scan could not complete: " + failure.getMessage());
+                    });
+                }
+            }
         });
     }
 
@@ -262,6 +359,7 @@ public final class IkarisPerformanceMonitor {
 
 
     public static List<HotspotSnapshot> snapshotHotspots(World world, int limit) {
+        if (limit <= 0) return List.of();
         List<World> worlds = world != null ? List.of(world) : Bukkit.getWorlds();
         List<HotspotSnapshot> out = new ArrayList<>();
         for (World w : worlds) {
@@ -279,7 +377,8 @@ public final class IkarisPerformanceMonitor {
             }
         }
         out.sort(Comparator.comparingInt(HotspotSnapshot::score).reversed());
-        return out.subList(0, Math.min(Math.max(0, limit), out.size()));
+        int end = Math.min(limit, out.size());
+        return end == out.size() ? out : new ArrayList<>(out.subList(0, end));
     }
 
     public static double peakMspt() { return peakMspt; }
@@ -290,19 +389,29 @@ public final class IkarisPerformanceMonitor {
         int chunks = 0;
         int entities = 0;
         for (World w : Bukkit.getWorlds()) {
-            chunks += w.getLoadedChunks().length;
+            chunks += w.getChunkCount();
             entities += w.getEntityCount();
         }
         return diagnoseBottleneck(mspt, entities, chunks);
     }
 
     private static String diagnoseBottleneck(double mspt, int entities, int chunks) {
-        if (mspt < 35.0) return "Healthy";
+        IkarisMemoryGuard.Snapshot mem = IkarisMemoryGuard.snapshot();
+        if (mspt < 35.0 && mem.status() == IkarisMemoryGuard.Status.HEALTHY) return "Healthy";
+        if (mem.status() == IkarisMemoryGuard.Status.GC_PRESSURE || IkarisMemoryGuard.hadRecentGcSpike()) {
+            return String.format("GC pause pressure (%.1f%% GC, %.0f%% heap)", mem.gcTimePercent(), mem.usedPercent());
+        }
+        if (mem.status() == IkarisMemoryGuard.Status.LEAK_SUSPECT) {
+            return String.format("Possible memory leak (%.0f%% heap, streak %d)", mem.usedPercent(), mem.risingBaselineStreak());
+        }
+        if (IkarisBurstGuard.isBurstActive()) {
+            return IkarisBurstGuard.lastReason();
+        }
         if (entities > 1500 && IkarisEntityManager.lastThrottledMobs() < entities / 3) {
             return "High active entity count (" + entities + ")";
         }
         if (chunks > 2000) return "High loaded chunk count (" + chunks + ")";
-        if (IkarisExecutors.ioQueueSize() > 512) return "Heavy async I/O queue (" + IkarisExecutors.ioQueueSize() + ")";
+        if (IkarisExecutors.ioQueueSize() >= 48) return "Heavy async I/O queue (" + IkarisExecutors.ioQueueSize() + "/64)";
         return "Main tick / plugin workload";
     }
 }

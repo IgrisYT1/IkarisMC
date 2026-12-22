@@ -134,6 +134,9 @@ public final class IkarisGameplayManager implements Listener {
         };
         boolean targetOpen = !clickedDoor.isOpen();
         for (BlockFace side : perp) {
+            int nx = clicked.getX() + side.getModX();
+            int nz = clicked.getZ() + side.getModZ();
+            if (!clicked.getWorld().isChunkLoaded(nx >> 4, nz >> 4)) continue;
             Block neighbor = clicked.getRelative(side);
             if (neighbor.getType() != clicked.getType()) continue;
             if (!(neighbor.getBlockData() instanceof Door other)) continue;
@@ -240,7 +243,9 @@ public final class IkarisGameplayManager implements Listener {
             e.setCancelled(true);
             return;
         }
-        onVillagerInteract(e);
+        if (e.getHand() == EquipmentSlot.HAND) {
+            onVillagerInteract(e);
+        }
     }
 
     public void onVillagerInteract(PlayerInteractEntityEvent e) {
@@ -264,11 +269,12 @@ public final class IkarisGameplayManager implements Listener {
         Player p = e.getEntity();
         if (IkarisConfig.deathCoordsMessage()) {
             Location loc = p.getLocation();
-            String dim = switch (loc.getWorld().getEnvironment()) {
+            World world = loc.getWorld();
+            String dim = world == null ? "unknown" : switch (world.getEnvironment()) {
                 case NORMAL -> "Overworld";
                 case NETHER -> "Nether";
                 case THE_END -> "The End";
-                default -> loc.getWorld().getName();
+                default -> world.getName();
             };
             p.sendMessage(ChatColor.GRAY + "Death coordinates: "
                     + ChatColor.AQUA + loc.getBlockX() + ", " + loc.getBlockY() + ", " + loc.getBlockZ()

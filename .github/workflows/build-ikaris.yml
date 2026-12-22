@@ -27,6 +27,19 @@ jobs:
           git config --global user.name "IkarisMC Builder"
           git config --global user.email "builder@ikarismc.local"
 
+      - name: Run Verification Test Suites
+        run: |
+          python3 tests/governor.py
+          python3 tests/chunk_timings.py
+          python3 tests/executors.py
+          python3 tests/brand_and_hooks.py
+          python3 tests/security_and_network.py
+          python3 tests/signature_engine.py
+          python3 tests/special_nms.py
+          python3 tests/config_and_yaml.py
+          python3 tests/ping_and_hotspots.py
+          python3 tests/launcher.py
+
       - name: Clone Winds-Studio/Leaf (ver/26.3)
         run: |
           git clone --branch ver/26.3 --depth 1 https://github.com/Winds-Studio/Leaf.git leaf-upstream
@@ -57,6 +70,17 @@ jobs:
             mkdir -p leaf-upstream/leaf-server/src/main/resources
             cp ikaris-server/src/main/resources/IkarisMC-Features.md leaf-upstream/leaf-server/src/main/resources/IkarisMC-Features.md
           fi
+          if [ -d "$GITHUB_WORKSPACE/patches" ]; then
+            (
+              cd leaf-upstream
+              for p in "$GITHUB_WORKSPACE"/patches/*.patch; do
+                [ -f "$p" ] || continue
+                echo "Applying patch: $(basename "$p")"
+                git apply --check "$p"
+                git apply "$p"
+              done
+            )
+          fi
           python3 - << 'PY'
           import re
           from pathlib import Path
@@ -74,13 +98,7 @@ jobs:
                   out.extend(r.rglob(name))
               return out
 
-          for ap in find_files("AsyncPathfinding.java"):
-              t = ap.read_text(encoding="utf-8")
-              t = t.replace("public static boolean enabled = false;", "public static boolean enabled = true;")
-              # Preserve Leaf's bounded rejection policy. CALLER_RUNS can execute
-              # pathfinding on the submitting thread and stall the main tick.
-              ap.write_text(t, encoding="utf-8")
-              print("Enabled AsyncPathfinding; preserved upstream queue-rejection behavior.")
+          # AsyncPathfinding enabled via patches/0001-enable-async-pathfinding.patch
 
           for cs in find_files("CraftServer.java"):
               t = cs.read_text(encoding="utf-8")
@@ -131,7 +149,7 @@ jobs:
                   for mp in api_root.rglob("MapPalette.java"):
                       t = mp.read_text(encoding="utf-8")
                       if "ikarisMapLut" not in t:
-                          lut_field = 'private static volatile byte[] ikarisMapLut; private static byte ikarisMatchFast(int r, int g, int b) { byte[] lut = ikarisMapLut; if (lut == null) { synchronized (MapPalette.class) { if (ikarisMapLut == null) { byte[] tmp = new byte[32768]; for (int r5=0;r5<32;r5++){int rr=(r5<<3)|(r5>>>2);for(int g5=0;g5<32;g5++){int gg=(g5<<3)|(g5>>>2);for(int b5=0;b5<32;b5++){int bb=(b5<<3)|(b5>>>2);int best=4;double bestD=Double.MAX_VALUE;for(int i=4;i<colors.length;i++){double d=getDistance(new java.awt.Color(rr,gg,bb),colors[i]);if(d<bestD){bestD=d;best=i;}}tmp[(r5<<10)|(g5<<5)|b5]=(byte)(best<128?best:-129+(best-127));}}} ikarisMapLut = tmp; } lut = ikarisMapLut; } } int cr=Math.max(0,Math.min(255,r)); int cg=Math.max(0,Math.min(255,g)); int cb=Math.max(0,Math.min(255,b)); return lut[((cr&0xF8)<<7)|((cg&0xF8)<<2)|(cb>>>3)]; }'
+                          lut_field = 'private static volatile byte[] ikarisMapLut; private static byte ikarisMatchFast(int r, int g, int b) { byte[] lut = ikarisMapLut; if (lut == null) { synchronized (MapPalette.class) { if (ikarisMapLut == null) { byte[] tmp = new byte[32768]; for (int r5=0;r5<32;r5++){int rr=(r5<<3)|(r5>>>2);for(int g5=0;g5<32;g5++){int gg=(g5<<3)|(g5>>>2);for(int b5=0;b5<32;b5++){int bb=(b5<<3)|(b5>>>2);java.awt.Color probe=new java.awt.Color(rr,gg,bb);int best=4;double bestD=Double.MAX_VALUE;for(int i=4;i<colors.length;i++){double d=getDistance(probe,colors[i]);if(d<bestD){bestD=d;best=i;}}tmp[(r5<<10)|(g5<<5)|b5]=(byte)best;}}} ikarisMapLut = tmp; } lut = ikarisMapLut; } } int cr=Math.max(0,Math.min(255,r)); int cg=Math.max(0,Math.min(255,g)); int cb=Math.max(0,Math.min(255,b)); return lut[((cr&0xF8)<<7)|((cg&0xF8)<<2)|(cb>>>3)]; }'
                           t_new = re.sub(r'(public\s+static\s+byte\s+matchColor\s*\(\s*int\s+(\w+)\s*,\s*int\s+(\w+)\s*,\s*int\s+(\w+)\s*\)\s*\{)', r'\1\n        if (Boolean.parseBoolean(System.getProperty("ikaris.simdMapRendering", "true"))) return ikarisMatchFast(\2, \3, \4);', t, count=1)
                           if t_new != t:
                               t_new = re.sub(r'(public\s+(?:final\s+)?class\s+MapPalette\s*\{)', r'\1\n    ' + lut_field, t_new, count=1)
@@ -172,7 +190,7 @@ jobs:
 
           API_JAR="$(find leaf-api/build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*sources*' ! -name '*javadoc*' -printf '%s %p\n' 2>/dev/null | sort -nr | head -n1 | cut -d' ' -f2- || true)"
           if [[ -n "$API_JAR" && -f "$API_JAR" ]]; then
-            cp "$API_JAR" ../dist/ikaris-api-1.1.7.jar
+            cp "$API_JAR" ../dist/ikaris-api-1.1.9.jar
           else
             echo "ERROR: No publishable leaf-api JAR was produced." >&2
             find leaf-api/build/libs -maxdepth 1 -type f -printf '%p (%s bytes)\n' || true
@@ -181,7 +199,7 @@ jobs:
 
           if [ -d "$GITHUB_WORKSPACE/launch" ]; then cp "$GITHUB_WORKSPACE"/launch/* ../dist/; fi
           test -s ../dist/ikaris-server.jar
-          test -s ../dist/ikaris-api-1.1.7.jar
+          test -s ../dist/ikaris-api-1.1.9.jar
           echo "Build outputs:"
           ls -lh ../dist/
 

@@ -54,6 +54,7 @@ public final class IkarisWatchdog {
             IkarisAuditLogger.logCrash("Uncaught exception on thread " + t.getName(), e);
             if (previous != null) previous.uncaughtException(t, e);
         });
+        stopped = false;
         lastTickMs = System.currentTimeMillis();
         IkarisExecutors.scheduledPool().scheduleAtFixedRate(() -> {
             try {
@@ -88,8 +89,17 @@ public final class IkarisWatchdog {
                   .append("WATCHDOG: Main thread stalled for ").append(elapsed).append(" ms!\n");
                 Thread t = mainTickThread;
                 if (t != null) {
-                    ThreadInfo info = ManagementFactory.getThreadMXBean().getThreadInfo(t.threadId(), 40);
+                    ThreadInfo info = ManagementFactory.getThreadMXBean().getThreadInfo(t.threadId(), 80);
                     if (info != null) {
+                        sb.append("  Thread: ").append(info.getThreadName())
+                          .append(" (state=").append(info.getThreadState());
+                        if (info.getLockName() != null) {
+                            sb.append(", waitingOn=").append(info.getLockName());
+                        }
+                        if (info.getLockOwnerName() != null) {
+                            sb.append(", owner=").append(info.getLockOwnerName());
+                        }
+                        sb.append(")\n");
                         for (StackTraceElement ste : info.getStackTrace()) {
                             sb.append("    at ").append(ste).append("\n");
                         }

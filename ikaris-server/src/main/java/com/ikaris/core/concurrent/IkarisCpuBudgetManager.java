@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * The main server thread is always reserved before allocating IKARISMC workers.
  */
 public final class IkarisCpuBudgetManager {
+    public record BudgetSnapshot(int effectiveCpus, int leafPathThreads, int computeBudget, int workers, int chunkWorkers) {}
+
     private static final AtomicInteger CACHED_CPUS = new AtomicInteger();
 
     private IkarisCpuBudgetManager() {}
@@ -24,12 +26,22 @@ public final class IkarisCpuBudgetManager {
         detected = Math.min(detected, readCpuSetCount(Path.of("/sys/fs/cgroup/cpuset.cpus.effective")));
         detected = Math.min(detected, readCpuSetCount(Path.of("/sys/fs/cgroup/cpuset/cpuset.cpus")));
         detected = Math.min(detected, readV2Quota(Path.of("/sys/fs/cgroup/cpu.max")));
+        detected = Math.min(detected, readNestedV2Quota());
         detected = Math.min(detected, readV1Quota(
                 Path.of("/sys/fs/cgroup/cpu/cpu.cfs_quota_us"),
                 Path.of("/sys/fs/cgroup/cpu/cpu.cfs_period_us")));
         detected = Math.max(1, detected);
         CACHED_CPUS.compareAndSet(0, detected);
         return CACHED_CPUS.get();
+    }
+
+    public static BudgetSnapshot snapshot() {
+        int cpus = availableProcessors();
+        int path = leafPathfindingThreads();
+        int budget = computeThreadBudget();
+        int workers = workerThreads();
+        int chunks = chunkThreads();
+        return new BudgetSnapshot(cpus, path, budget, workers, chunks);
     }
 
     /** Number of threads reserved for Leaf's independent async pathfinding pool. */
@@ -53,19 +65,52 @@ public final class IkarisCpuBudgetManager {
 
     public static int workerThreads() {
         int budget = computeThreadBudget();
-        int requested = IkarisConfig.workerThreads();
+        if (budget == 1) return 1;
+        int reqWorker = IkarisConfig.workerThreads();
+        int reqChunk = IkarisConfig.chunkThreads();
+        int maximum = budget - 1; // Keep at least one chunk lane when spare capacity exists.
+        if (reqWorker > 0) {
+            return Math.max(1, Math.min(reqWorker, maximum));
+        }
+        if (reqChunk > 0) {
+            // Respect explicit chunk-thread override when worker-threads is auto (0).
+            int reservedChunk = Math.max(1, Math.min(reqChunk, budget - 1));
+            return Math.max(1, budget - reservedChunk);
+        }
         int automatic = Math.max(1, (budget * 2 + 2) / 3);
-        int maximum = budget > 1 ? budget - 1 : 1; // Keep a chunk lane when there is spare capacity.
-        return Math.max(1, Math.min(requested > 0 ? requested : automatic, maximum));
+        return Math.max(1, Math.min(automatic, maximum));
     }
 
     public static int chunkThreads() {
         int budget = computeThreadBudget();
         if (budget == 1) return 1; // Worker and chunk lanes share one executor.
         int worker = workerThreads();
+        int remaining = Math.max(1, budget - worker);
         int requested = IkarisConfig.chunkThreads();
-        int automatic = Math.max(1, budget - worker);
-        return Math.max(1, Math.min(requested > 0 ? requested : automatic, budget - worker));
+        return Math.max(1, Math.min(requested > 0 ? requested : remaining, remaining));
+    }
+
+    /** Detects container CPU quotas mounted under a nested cgroup v2 path (Docker/Pterodactyl/K8s). */
+    private static int readNestedV2Quota() {
+        Path proc = Path.of("/proc/self/cgroup");
+        try {
+            if (!Files.isRegularFile(proc)) return Integer.MAX_VALUE;
+            int min = Integer.MAX_VALUE;
+            for (String line : Files.readAllLines(proc)) {
+                if (!line.startsWith("0::")) continue;
+                String rel = line.substring(3).trim();
+                if (rel.isEmpty() || "/".equals(rel)) continue;
+                Path dir = Path.of("/sys/fs/cgroup" + rel);
+                while (dir != null && dir.startsWith("/sys/fs/cgroup") && !dir.equals(Path.of("/sys/fs/cgroup"))) {
+                    min = Math.min(min, readV2Quota(dir.resolve("cpu.max")));
+                    min = Math.min(min, readCpuSetCount(dir.resolve("cpuset.cpus.effective")));
+                    dir = dir.getParent();
+                }
+            }
+            return min;
+        } catch (IOException | RuntimeException ignored) {
+            return Integer.MAX_VALUE;
+        }
     }
 
     private static int readCpuSetCount(Path file) {

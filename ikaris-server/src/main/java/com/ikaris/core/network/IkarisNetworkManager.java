@@ -48,6 +48,12 @@ public final class IkarisNetworkManager implements Listener {
     private static final String PLAYIT_URL = "https://github.com/playit-cloud/playit-minecraft-plugin/releases/latest/download/playit-minecraft-plugin.jar";
     private static final AtomicBoolean PLAYIT_DOWNLOADING = new AtomicBoolean(false);
     private static final Map<InetAddress, long[]> LOGIN_WINDOW = new ConcurrentHashMap<>();
+    private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .connectTimeout(Duration.ofSeconds(10))
+            .build();
+    private static final Pattern LOCATION_PATTERN = Pattern.compile("(?im)^LOCATION:\\s*(.+)$");
+    private static final int MAX_LOGIN_WINDOW = 4096;
 
     private static volatile String upnpControlUrl = null;
     private static volatile String upnpServiceType = null;
@@ -69,12 +75,13 @@ public final class IkarisNetworkManager implements Listener {
     public static void onShutdown() {
         if (upnpControlUrl != null && upnpServiceType != null && upnpMappedPort > 0) {
             try {
-                String body = "<u:DeletePortMapping xmlns:u=\"" + upnpServiceType + "\">"
+                String svc = escapeXml(upnpServiceType);
+                String body = "<u:DeletePortMapping xmlns:u=\"" + svc + "\">"
                         + "<NewRemoteHost></NewRemoteHost>"
                         + "<NewExternalPort>" + upnpMappedPort + "</NewExternalPort>"
                         + "<NewProtocol>TCP</NewProtocol>"
                         + "</u:DeletePortMapping>";
-                sendSoap(upnpControlUrl, upnpServiceType, "DeletePortMapping", body);
+                sendSoap(upnpControlUrl, upnpServiceType, "DeletePortMapping", body, 800);
                 LOGGER.info("[IkarisMC UPnP] Closed port {} on router.", upnpMappedPort);
             } catch (Throwable ignored) {}
             upnpMappedPort = -1;
@@ -84,17 +91,21 @@ public final class IkarisNetworkManager implements Listener {
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPreLogin(AsyncPlayerPreLoginEvent event) {
         if (!IkarisConfig.connectionThrottlePerIp()) return;
-        if (isRateLimited(LOGIN_WINDOW, event.getAddress())) {
+        if (isRateLimited(LOGIN_WINDOW, event.getAddress(), IkarisConfig.maxConnectionsPerIpPerSec(), System.currentTimeMillis())) {
             event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
                     ChatColor.RED + "Too many connections from your IP. Please wait a second.");
         }
     }
 
-    private static boolean isRateLimited(Map<InetAddress, long[]> window, InetAddress addr) {
+    static boolean isRateLimited(Map<InetAddress, long[]> window, InetAddress addr, int maxPerSec, long now) {
         if (addr == null || addr.isLoopbackAddress()) return false;
-        long now = System.currentTimeMillis();
-        int maxPerSec = IkarisConfig.maxConnectionsPerIpPerSec();
-        if (window.size() > 4096) window.clear();
+        if (window.size() >= MAX_LOGIN_WINDOW && !window.containsKey(addr)) {
+            window.entrySet().removeIf(entry -> (now - entry.getValue()[0]) >= 1000L);
+            if (window.size() >= MAX_LOGIN_WINDOW) {
+                // Still saturated with active attackers in the current second: throttle unknown burst IPs instead of wiping history.
+                return true;
+            }
+        }
         long[] state = window.compute(addr, (k, v) -> {
             if (v == null || (now - v[0]) >= 1000L) {
                 return new long[]{now, 1L};
@@ -112,33 +123,37 @@ public final class IkarisNetworkManager implements Listener {
         }
         sender.sendMessage(ChatColor.AQUA + "Downloading official Playit.gg plugin into plugins/...");
         IkarisExecutors.runIo(() -> {
+            Path tmp = null;
             try {
                 Path pluginsDir = Path.of("plugins");
                 Files.createDirectories(pluginsDir);
                 Path target = pluginsDir.resolve("playit-minecraft-plugin.jar");
-                Path tmp = pluginsDir.resolve("playit-minecraft-plugin.jar.part");
+                tmp = pluginsDir.resolve("playit-minecraft-plugin.jar.part");
 
-                HttpClient client = HttpClient.newBuilder()
-                        .followRedirects(HttpClient.Redirect.NORMAL)
-                        .connectTimeout(Duration.ofSeconds(10))
-                        .build();
                 HttpRequest req = HttpRequest.newBuilder(URI.create(PLAYIT_URL))
                         .timeout(Duration.ofSeconds(30))
-                        .header("User-Agent", "IkarisMC/1.1.7")
+                        .header("User-Agent", "IkarisMC/" + com.ikaris.core.IkarisBrand.VERSION)
                         .GET()
                         .build();
-                HttpResponse<Path> resp = client.send(req, HttpResponse.BodyHandlers.ofFile(tmp));
+                HttpResponse<Path> resp = HTTP_CLIENT.send(req, HttpResponse.BodyHandlers.ofFile(tmp));
                 if (resp.statusCode() >= 200 && resp.statusCode() < 300 && Files.size(tmp) > 10_000L) {
-                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                    try {
+                        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                    } catch (java.nio.file.AtomicMoveNotSupportedException ex) {
+                        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                    tmp = null;
                     sendToSender(sender, ChatColor.GREEN + "Installed plugins/playit-minecraft-plugin.jar!");
                     sendToSender(sender, ChatColor.YELLOW + "Restart the server, then open the Playit claim link in console to get your *.joinmc.link address.");
                 } else {
-                    Files.deleteIfExists(tmp);
                     sendToSender(sender, ChatColor.RED + "Failed to download Playit.gg plugin (HTTP " + resp.statusCode() + ").");
                 }
             } catch (Exception ex) {
                 sendToSender(sender, ChatColor.RED + "Playit.gg download failed: " + ex.getMessage());
             } finally {
+                if (tmp != null) {
+                    try { Files.deleteIfExists(tmp); } catch (Exception ignored) {}
+                }
                 PLAYIT_DOWNLOADING.set(false);
             }
         }).whenComplete((ignored, failure) -> {
@@ -151,12 +166,16 @@ public final class IkarisNetworkManager implements Listener {
 
     private static void sendToSender(CommandSender sender, String message) {
         if (Bukkit.isPrimaryThread()) {
+            if (sender instanceof org.bukkit.entity.Player pl && !pl.isOnline()) return;
             sender.sendMessage(message);
             return;
         }
         Plugin plugin = IkarisServerHooks.internalPlugin();
         if (plugin != null && plugin.isEnabled()) {
-            Bukkit.getScheduler().runTask(plugin, () -> sender.sendMessage(message));
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (sender instanceof org.bukkit.entity.Player pl && !pl.isOnline()) return;
+                sender.sendMessage(message);
+            });
         }
     }
 
@@ -176,25 +195,26 @@ public final class IkarisNetworkManager implements Listener {
             String controlUrl = serviceInfo[0];
             String serviceType = serviceInfo[1];
             String localIp = lanAddressFor(location);
+            String svc = escapeXml(serviceType);
 
-            String addBody = "<u:AddPortMapping xmlns:u=\"" + serviceType + "\">"
+            String addBody = "<u:AddPortMapping xmlns:u=\"" + svc + "\">"
                     + "<NewRemoteHost></NewRemoteHost>"
                     + "<NewExternalPort>" + port + "</NewExternalPort>"
                     + "<NewProtocol>TCP</NewProtocol>"
                     + "<NewInternalPort>" + port + "</NewInternalPort>"
-                    + "<NewInternalClient>" + localIp + "</NewInternalClient>"
+                    + "<NewInternalClient>" + escapeXml(localIp) + "</NewInternalClient>"
                     + "<NewEnabled>1</NewEnabled>"
                     + "<NewPortMappingDescription>IkarisMC</NewPortMappingDescription>"
                     + "<NewLeaseDuration>0</NewLeaseDuration>"
                     + "</u:AddPortMapping>";
-            sendSoap(controlUrl, serviceType, "AddPortMapping", addBody);
+            sendSoap(controlUrl, serviceType, "AddPortMapping", addBody, 1500);
 
             upnpControlUrl = controlUrl;
             upnpServiceType = serviceType;
             upnpMappedPort = port;
 
             String ipResp = sendSoap(controlUrl, serviceType, "GetExternalIPAddress",
-                    "<u:GetExternalIPAddress xmlns:u=\"" + serviceType + "\"/>");
+                    "<u:GetExternalIPAddress xmlns:u=\"" + svc + "\"/>", 1500);
             Matcher m = Pattern.compile("<NewExternalIPAddress>([^<]+)</NewExternalIPAddress>").matcher(ipResp);
             String extIp = m.find() ? m.group(1).trim() : "PublicIP";
             LOGGER.info("[IkarisMC UPnP] Opened port {} on router. Friends can join via: {}:{}", port, extIp, port);
@@ -229,15 +249,20 @@ public final class IkarisNetworkManager implements Listener {
             DatagramPacket resp = new DatagramPacket(buf, buf.length);
             sock.receive(resp);
             String text = new String(resp.getData(), 0, resp.getLength(), StandardCharsets.UTF_8);
-            Matcher m = Pattern.compile("(?im)^LOCATION:\s*(.+)$").matcher(text);
-            return m.find() ? m.group(1).trim() : null;
+            return extractLocationHeader(text);
         } catch (Throwable ignored) {
             return null;
         }
     }
 
+    static String extractLocationHeader(String ssdpResponse) {
+        if (ssdpResponse == null) return null;
+        Matcher m = LOCATION_PATTERN.matcher(ssdpResponse);
+        return m.find() ? m.group(1).trim() : null;
+    }
+
     private static String httpGet(String urlStr) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        HttpURLConnection conn = (HttpURLConnection) URI.create(urlStr).toURL().openConnection();
         conn.setConnectTimeout(1500);
         conn.setReadTimeout(1500);
         try (var in = conn.getInputStream()) {
@@ -261,15 +286,15 @@ public final class IkarisNetworkManager implements Listener {
         return null;
     }
 
-    private static String sendSoap(String controlUrl, String serviceType, String action, String body) throws Exception {
+    private static String sendSoap(String controlUrl, String serviceType, String action, String body, int timeoutMs) throws Exception {
         String envelope = "<?xml version=\"1.0\"?>"
                 + "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" "
                 + "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
                 + "<s:Body>" + body + "</s:Body></s:Envelope>";
-        HttpURLConnection conn = (HttpURLConnection) new URL(controlUrl).openConnection();
+        HttpURLConnection conn = (HttpURLConnection) URI.create(controlUrl).toURL().openConnection();
         conn.setRequestMethod("POST");
-        conn.setConnectTimeout(1500);
-        conn.setReadTimeout(1500);
+        conn.setConnectTimeout(timeoutMs);
+        conn.setReadTimeout(timeoutMs);
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"");
         conn.setRequestProperty("SOAPAction", "\"" + serviceType + "#" + action + "\"");
@@ -279,5 +304,14 @@ public final class IkarisNetworkManager implements Listener {
         try (var in = conn.getInputStream()) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
+    }
+
+    private static String escapeXml(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&apos;");
     }
 }

@@ -19,6 +19,15 @@ public final class IkarisAPI {
         int throttledMobCount();
         boolean saveSmoothingActive();
         List<HotspotSnapshot> topHotspots(World world, int limit);
+        default double msptP95() { return 0.0D; }
+        default double msptP99() { return 0.0D; }
+        default double msptJitter() { return 0.0D; }
+        default int smoothnessScore() { return 100; }
+        default double gcTimePercent() { return 0.0D; }
+        default double heapUsedPercent() { return 0.0D; }
+        default int spikeCount60s() { return 0; }
+        default boolean burstSmoothingActive() { return false; }
+        default String memoryStatus() { return "Healthy"; }
     }
 
     private static volatile Provider provider;
@@ -34,7 +43,7 @@ public final class IkarisAPI {
     }
 
     public static String getVersion() {
-        return provider != null ? provider.version() : "1.1.7";
+        return provider != null ? provider.version() : "1.1.9";
     }
 
     public static String getBrand() {
@@ -66,6 +75,53 @@ public final class IkarisAPI {
     }
 
     public static List<HotspotSnapshot> getTopHotspots(World world, int limit) {
-        return provider != null ? provider.topHotspots(world, limit) : List.of();
+        if (limit <= 0) return List.of();
+        Provider p = provider;
+        return p != null ? p.topHotspots(world, limit) : List.of();
+    }
+
+    public static double getMsptP95() {
+        Provider p = provider;
+        return p != null ? p.msptP95() : 0.0D;
+    }
+
+    public static double getMsptP99() {
+        Provider p = provider;
+        return p != null ? p.msptP99() : 0.0D;
+    }
+
+    public static double getMsptJitter() {
+        Provider p = provider;
+        return p != null ? p.msptJitter() : 0.0D;
+    }
+
+    public static int getSmoothnessScore() {
+        Provider p = provider;
+        return p != null ? p.smoothnessScore() : 100;
+    }
+
+    public static double getGcTimePercent() {
+        Provider p = provider;
+        return p != null ? p.gcTimePercent() : 0.0D;
+    }
+
+    public static double getHeapUsedPercent() {
+        Provider p = provider;
+        return p != null ? p.heapUsedPercent() : 0.0D;
+    }
+
+    public static int getSpikeCount60s() {
+        Provider p = provider;
+        return p != null ? p.spikeCount60s() : 0;
+    }
+
+    public static boolean isBurstSmoothingActive() {
+        Provider p = provider;
+        return p != null && p.burstSmoothingActive();
+    }
+
+    public static String getMemoryStatus() {
+        Provider p = provider;
+        return p != null ? p.memoryStatus() : "Healthy";
     }
 }

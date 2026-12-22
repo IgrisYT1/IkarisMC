@@ -158,10 +158,7 @@ public final class IkarisSecurityMonitor implements Listener {
     }
 
     private static void sendAlert(String dedicatedUrl, String key, String title, String msg, int color) {
-        boolean hasDedicated = dedicatedUrl != null && !dedicatedUrl.isEmpty();
-        if (!hasDedicated && !IkarisConfig.discordWebhookEnabled()) return;
-        String url = hasDedicated ? dedicatedUrl : IkarisConfig.discordWebhookUrl();
-        IkarisDiscordAlerts.sendToUrl(url, key, title, msg, color);
+        IkarisDiscordAlerts.sendWithFallback(dedicatedUrl, key, title, msg, color);
     }
 
     private static void initIpFiles() {
@@ -194,49 +191,60 @@ public final class IkarisSecurityMonitor implements Listener {
         } catch (Throwable ignored) {}
     }
 
+    private static final java.util.concurrent.atomic.AtomicBoolean SAVE_DIRTY = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final java.util.concurrent.atomic.AtomicBoolean SAVE_IN_FLIGHT = new java.util.concurrent.atomic.AtomicBoolean(false);
+
     private static void saveIpHistoryAsync() {
+        SAVE_DIRTY.set(true);
+        if (!SAVE_IN_FLIGHT.compareAndSet(false, true)) return;
         com.ikaris.core.concurrent.IkarisExecutors.runIo(() -> {
-            synchronized (SAVE_LOCK) {
+            try {
+                while (SAVE_DIRTY.compareAndSet(true, false)) {
+                    flushIpHistoryNow();
+                }
+            } finally {
+                SAVE_IN_FLIGHT.set(false);
+                if (SAVE_DIRTY.get()) saveIpHistoryAsync();
+            }
+        }).whenComplete((ignored, failure) -> {
+            if (failure != null) SAVE_IN_FLIGHT.set(false);
+        });
+    }
+
+    private static void flushIpHistoryNow() {
+        synchronized (SAVE_LOCK) {
             try {
                 Files.createDirectories(IP_HISTORY_FILE.getParent());
-                StringBuilder sb = new StringBuilder("{\n");
-                int i = 0;
-                int size = IP_TO_PLAYERS.size();
-                for (Map.Entry<String, Set<String>> e : IP_TO_PLAYERS.entrySet()) {
-                    sb.append("  \"").append(e.getKey()).append("\": [");
-                    Set<String> names = new LinkedHashSet<>(e.getValue());
-                    int j = 0;
-                    for (String n : names) {
-                        sb.append("\"").append(n.replace("\"", "")).append("\"");
-                        if (++j < names.size()) sb.append(", ");
-                    }
-                    sb.append("]");
-                    if (++i < size) sb.append(",");
-                    sb.append("\n");
-                }
-                sb.append("}\n");
-                writeAtomic(IP_HISTORY_FILE, sb.toString());
-
-                StringBuilder psb = new StringBuilder("{\n");
-                int pi = 0;
-                int psize = PLAYER_TO_IPS.size();
-                for (Map.Entry<String, Set<String>> e : PLAYER_TO_IPS.entrySet()) {
-                    psb.append("  \"").append(e.getKey().replace("\"", "")).append("\": [");
-                    Set<String> ips = new LinkedHashSet<>(e.getValue());
-                    int pj = 0;
-                    for (String addr : ips) {
-                        psb.append("\"").append(addr.replace("\"", "")).append("\"");
-                        if (++pj < ips.size()) psb.append(", ");
-                    }
-                    psb.append("]");
-                    if (++pi < psize) psb.append(",");
-                    psb.append("\n");
-                }
-                psb.append("}\n");
-                writeAtomic(PLAYER_IPS_FILE, psb.toString());
+                writeAtomic(IP_HISTORY_FILE, serializeMapOfSets(IP_TO_PLAYERS));
+                writeAtomic(PLAYER_IPS_FILE, serializeMapOfSets(PLAYER_TO_IPS));
             } catch (Throwable ignored) {}
+        }
+    }
+
+    static String serializeMapOfSets(Map<String, Set<String>> map) {
+        StringBuilder sb = new StringBuilder("{\n");
+        boolean firstEntry = true;
+        for (Map.Entry<String, Set<String>> e : map.entrySet()) {
+            if (!firstEntry) sb.append(",\n");
+            firstEntry = false;
+            sb.append("  \"").append(escapeJsonKey(e.getKey())).append("\": [");
+            Set<String> values = new LinkedHashSet<>(e.getValue());
+            boolean firstVal = true;
+            for (String v : values) {
+                if (!firstVal) sb.append(", ");
+                firstVal = false;
+                sb.append("\"").append(escapeJsonKey(v)).append("\"");
             }
-        });
+            sb.append("]");
+        }
+        if (!firstEntry) sb.append("\n");
+        sb.append("}\n");
+        return sb.toString();
+    }
+
+    private static String escapeJsonKey(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     /** Writes to a temp file first so a crash or concurrent read never sees a half-written JSON file. */

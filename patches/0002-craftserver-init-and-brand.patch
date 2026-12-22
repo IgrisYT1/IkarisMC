@@ -1,0 +1,19 @@
+--- a/paper-server/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/paper-server/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -245,7 +245,7 @@
+ import org.yaml.snakeyaml.error.MarkedYAMLException;
+ 
+ public final class CraftServer implements Server {
+-    private final String serverName = io.papermc.paper.ServerBuildInfo.buildInfo().brandName();
++    private final String serverName = "IkarisMC";
+     private final String serverVersion;
+     private final String bukkitVersion = Versioning.getBukkitVersion();
+     private final Logger logger = Logger.getLogger("Minecraft");
+@@ -395,6 +395,7 @@
+         this.pluginManager = new SimplePluginManager(this, commandMap);
+         this.paperPluginManager = new io.papermc.paper.plugin.manager.PaperPluginManagerImpl(this, this.commandMap, pluginManager);
+         this.pluginManager.paperPluginManager = this.paperPluginManager;
++        com.ikaris.core.IkarisServerHooks.onCraftServerInit(this);
+          // Paper end
+         // Purpur start - Language API
+         org.purpurmc.purpur.language.Language.setLanguage(new org.purpurmc.purpur.language.Language() {

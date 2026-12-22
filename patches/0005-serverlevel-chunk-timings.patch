@@ -1,0 +1,23 @@
+--- a/leaf-server/src/minecraft/java/net/minecraft/server/level/ServerLevel.java
++++ b/leaf-server/src/minecraft/java/net/minecraft/server/level/ServerLevel.java
+@@ -1266,6 +1266,20 @@
+     public final org.dreeam.leaf.util.FastBitRadixSort fastBitRadixSort = new org.dreeam.leaf.util.FastBitRadixSort(); // Leaf - fast bit radix sort
+     public final org.dreeam.leaf.world.EntityActivation entityActivation = new org.dreeam.leaf.world.EntityActivation(); // Leaf - optimize entity activation
+     public void tickChunk(final LevelChunk chunk, final int tickSpeed) {
++        if (!com.ikaris.core.concurrent.IkarisChunkTimings.active()) { // IkarisMC - chunk timing (one boolean read when idle)
++            this.tickChunk0(chunk, tickSpeed);
++            return;
++        }
++        final long ikarisChunkStart = System.nanoTime();
++        try {
++            this.tickChunk0(chunk, tickSpeed);
++        } finally {
++            final ChunkPos ikarisChunkPos = chunk.getPos();
++            com.ikaris.core.concurrent.IkarisChunkTimings.recordNanos(this.getWorld().getName(), ikarisChunkPos.x, ikarisChunkPos.z, System.nanoTime() - ikarisChunkStart);
++        }
++    }
++
++    private void tickChunk0(final LevelChunk chunk, final int tickSpeed) { // IkarisMC - original tickChunk body
+         final net.minecraft.world.level.levelgen.BitRandomSource simpleRandom = this.simpleRandom; // Paper - optimise random ticking // Leaf - Faster random generator - upcasting
+         ChunkPos chunkPos = chunk.getPos();
+         int minX = chunkPos.getMinBlockX();

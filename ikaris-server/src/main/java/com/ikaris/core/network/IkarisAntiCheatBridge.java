@@ -25,7 +25,9 @@ public final class IkarisAntiCheatBridge implements Listener {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(IkarisAntiCheatBridge.class);
     private static final IkarisAntiCheatBridge LISTENER = new IkarisAntiCheatBridge();
+    private static final int MAX_SUSPECTS = 4096;
     private static final Set<String> TAGGED_SUSPECTS = ConcurrentHashMap.newKeySet();
+    private static final java.util.Map<String, Method> METHOD_CACHE = new ConcurrentHashMap<>();
 
     private IkarisAntiCheatBridge() {}
 
@@ -38,17 +40,29 @@ public final class IkarisAntiCheatBridge implements Listener {
     }
 
     public static boolean isSuspect(String playerName) {
-        return playerName != null && TAGGED_SUSPECTS.contains(playerName.toLowerCase());
+        return playerName != null && TAGGED_SUSPECTS.contains(playerName.toLowerCase(java.util.Locale.ROOT));
     }
 
     public static Set<String> taggedSuspects() {
         return Set.copyOf(TAGGED_SUSPECTS);
     }
 
+    private static Class<?> loadPluginClass(String pluginName, String className) throws ClassNotFoundException {
+        Plugin target = Bukkit.getPluginManager().getPlugin(pluginName);
+        if (target != null) {
+            try {
+                return Class.forName(className, false, target.getClass().getClassLoader());
+            } catch (ClassNotFoundException ignored) {
+                // Fall through to server classloader.
+            }
+        }
+        return Class.forName(className);
+    }
+
     @SuppressWarnings("unchecked")
     private static void hookVulcan(Plugin plugin) {
         try {
-            Class<? extends Event> eventClass = (Class<? extends Event>) Class.forName("me.frep.vulcan.api.event.VulcanFlagEvent");
+            Class<? extends Event> eventClass = (Class<? extends Event>) loadPluginClass("Vulcan", "me.frep.vulcan.api.event.VulcanFlagEvent");
             Bukkit.getPluginManager().registerEvent(eventClass, LISTENER, EventPriority.MONITOR, (l, event) -> {
                 if (!IkarisConfig.anticheatDiscordAlerts()) return;
                 if (!IkarisConfig.discordWebhookEnabled() && IkarisConfig.anticheatDiscordWebhookUrl().isEmpty()) return;
@@ -77,10 +91,10 @@ public final class IkarisAntiCheatBridge implements Listener {
         };
         for (String clsName : candidates) {
             try {
-                Class<? extends Event> eventClass = (Class<? extends Event>) Class.forName(clsName);
+                Class<? extends Event> eventClass = (Class<? extends Event>) loadPluginClass("GrimAC", clsName);
                 Bukkit.getPluginManager().registerEvent(eventClass, LISTENER, EventPriority.MONITOR, (l, event) -> {
                     if (!IkarisConfig.anticheatDiscordAlerts()) return;
-                if (!IkarisConfig.discordWebhookEnabled() && IkarisConfig.anticheatDiscordWebhookUrl().isEmpty()) return;
+                    if (!IkarisConfig.discordWebhookEnabled() && IkarisConfig.anticheatDiscordWebhookUrl().isEmpty()) return;
                     try {
                         Object grimUser = invoke(event, "getPlayer");
                         if (grimUser == null) return;
@@ -106,15 +120,14 @@ public final class IkarisAntiCheatBridge implements Listener {
 
     private static void handleFlag(String anticheat, String playerName, UUID uuid, String checkName, int vl) {
         if (playerName == null || vl < IkarisConfig.anticheatMinVl()) return;
-        TAGGED_SUSPECTS.add(playerName.toLowerCase());
+        if (TAGGED_SUSPECTS.size() >= MAX_SUSPECTS) TAGGED_SUSPECTS.clear();
+        String lower = playerName.toLowerCase(java.util.Locale.ROOT);
+        TAGGED_SUSPECTS.add(lower);
         IkarisAuditLogger.logGeneral(String.format("[ANTICHEAT] %s flagged by %s (%s | VL %d) -> possible cheater",
                 playerName, anticheat, checkName, vl));
-        String targetUrl = !IkarisConfig.anticheatDiscordWebhookUrl().isEmpty()
-                ? IkarisConfig.anticheatDiscordWebhookUrl()
-                : IkarisConfig.discordWebhookUrl();
-        IkarisDiscordAlerts.sendToUrl(
-                targetUrl,
-                "anticheat:" + playerName.toLowerCase(),
+        IkarisDiscordAlerts.sendWithFallback(
+                IkarisConfig.anticheatDiscordWebhookUrl(),
+                "anticheat:" + lower,
                 "Possible Cheater Flagged (" + anticheat + ")",
                 playerName + " may be cheating! Flagged by " + anticheat + " on check `" + checkName + "` (VL: " + vl + ").",
                 0xEF4444
@@ -122,7 +135,13 @@ public final class IkarisAntiCheatBridge implements Listener {
     }
 
     private static Object invoke(Object target, String methodName) throws Exception {
-        Method m = target.getClass().getMethod(methodName);
+        Class<?> cls = target.getClass();
+        String cacheKey = cls.getName() + "#" + methodName;
+        Method m = METHOD_CACHE.get(cacheKey);
+        if (m == null) {
+            m = cls.getMethod(methodName);
+            METHOD_CACHE.putIfAbsent(cacheKey, m);
+        }
         return m.invoke(target);
     }
 }

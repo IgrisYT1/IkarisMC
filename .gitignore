@@ -24,8 +24,16 @@
 *.log.gz
 server.properties
 bukkit.yml
+commands.yml
+help.yml
+permissions.yml
+pufferfish.yml
 spigot.yml
 purpur.yml
+*.tmp
+*.jsa
+__pycache__/
+*.pyc
 .idea/
 *.iml
 .vscode/

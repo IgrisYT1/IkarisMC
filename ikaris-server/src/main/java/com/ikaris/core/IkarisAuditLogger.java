@@ -49,13 +49,38 @@ public final class IkarisAuditLogger implements Listener {
     private static final Path ALL_PLAYERS_FILE = Path.of("players", "players-names.txt");
     private static final Set<String> KNOWN_PLAYERS = ConcurrentHashMap.newKeySet();
     /** Per-file line buffers: lines stay in order and each file is opened once per flush instead of once per line. */
-    private static final Map<Path, ConcurrentLinkedQueue<String>> BUFFERS = new ConcurrentHashMap<>();
+    /** Per-file bounded FIFO queue with O(1) size tracking (ConcurrentLinkedQueue.size() is O(N)). */
+    private static final class BoundedLogQueue {
+        private final ConcurrentLinkedQueue<String> queue = new ConcurrentLinkedQueue<>();
+        private final java.util.concurrent.atomic.AtomicInteger size = new java.util.concurrent.atomic.AtomicInteger();
+
+        void offer(String line) {
+            if (size.get() >= MAX_BUFFERED_LINES) return;
+            queue.add(line);
+            size.incrementAndGet();
+        }
+
+        boolean isEmpty() {
+            return size.get() <= 0;
+        }
+
+        String poll() {
+            String item = queue.poll();
+            if (item != null) size.decrementAndGet();
+            return item;
+        }
+    }
+
+    private static final Map<Path, BoundedLogQueue> BUFFERS = new ConcurrentHashMap<>();
     private static final AtomicBoolean FLUSHER_STARTED = new AtomicBoolean(false);
     private static final int MAX_BUFFERED_LINES = 20_000;
+    private static volatile boolean shuttingDown = false;
+    private static volatile long lastFlushWarnMs = 0L;
 
     private IkarisAuditLogger() {}
 
     public static void initLogFiles() {
+        shuttingDown = false;
         IkarisExecutors.runIo(() -> {
             try {
                 Files.createDirectories(Path.of("players"));
@@ -176,7 +201,7 @@ public final class IkarisAuditLogger implements Listener {
         String flag = mspt > 45.0 ? " [HIGH-MSPT]" : "";
         logCategoryAndGeneral("world_save.log", "WORLD", String.format(
                 "Saved world '%s' (chunks=%d, entities=%d, mspt=%.2fms)%s",
-                event.getWorld().getName(), event.getWorld().getLoadedChunks().length,
+                event.getWorld().getName(), event.getWorld().getChunkCount(),
                 event.getWorld().getEntityCount(), mspt, flag));
     }
 
@@ -203,16 +228,17 @@ public final class IkarisAuditLogger implements Listener {
     }
 
     private static void logPlayer(String playerName, String msg) {
-        if (!IkarisConfig.auditEnabled() || !IkarisConfig.auditPlayerLogs()) return;
-        String safeName = playerName.replaceAll("[^a-zA-Z0-9_.-]", "_");
+        if (!IkarisConfig.auditEnabled() || !IkarisConfig.auditPlayerLogs() || playerName == null) return;
+        String safeName = playerName.replaceAll("[^a-zA-Z0-9_.-]", "_").replace("..", "_");
+        if (safeName.isEmpty() || safeName.startsWith(".")) safeName = "_" + safeName;
         String line = "[" + LocalDateTime.now().format(TS_FMT) + "] " + msg + System.lineSeparator();
         appendLine(Path.of("logs", "players", safeName + ".log"), line);
     }
 
     private static void appendLine(Path p, String line) {
-        ConcurrentLinkedQueue<String> queue = BUFFERS.computeIfAbsent(p, k -> new ConcurrentLinkedQueue<>());
-        if (queue.size() < MAX_BUFFERED_LINES) queue.add(line); // drop instead of growing without bound
-        if (FLUSHER_STARTED.compareAndSet(false, true)) {
+        BoundedLogQueue queue = BUFFERS.computeIfAbsent(p, k -> new BoundedLogQueue());
+        queue.offer(line);
+        if (!shuttingDown && FLUSHER_STARTED.compareAndSet(false, true)) {
             IkarisExecutors.scheduledPool().scheduleWithFixedDelay(() -> {
                 try {
                     flush();
@@ -222,20 +248,32 @@ public final class IkarisAuditLogger implements Listener {
         }
     }
 
+    /** Marks logger as shutting down and writes every buffered line without restarting executors. */
+    public static void shutdown() {
+        shuttingDown = true;
+        flush();
+    }
+
     /** Writes every buffered line. Also called on shutdown so no log line is lost. */
     public static synchronized void flush() {
-        for (Map.Entry<Path, ConcurrentLinkedQueue<String>> entry : BUFFERS.entrySet()) {
-            ConcurrentLinkedQueue<String> queue = entry.getValue();
+        for (Map.Entry<Path, BoundedLogQueue> entry : BUFFERS.entrySet()) {
+            BoundedLogQueue queue = entry.getValue();
             if (queue.isEmpty()) continue;
             StringBuilder sb = new StringBuilder();
             String line;
             while ((line = queue.poll()) != null) sb.append(line);
+            if (sb.isEmpty()) continue;
             try {
                 Path p = entry.getKey();
-                Files.createDirectories(p.getParent());
+                if (p.getParent() != null) Files.createDirectories(p.getParent());
                 Files.writeString(p, sb.toString(), StandardCharsets.UTF_8,
                         StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-            } catch (Exception ignored) {
+            } catch (Exception ex) {
+                long now = System.currentTimeMillis();
+                if (now - lastFlushWarnMs > 60_000L) {
+                    lastFlushWarnMs = now;
+                    System.err.println("[IkarisMC] Failed to flush audit log " + entry.getKey() + ": " + ex.getMessage());
+                }
             }
         }
     }

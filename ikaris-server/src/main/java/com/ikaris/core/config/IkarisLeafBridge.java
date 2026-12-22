@@ -7,59 +7,166 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
- * Categorizes and syncs server YAML settings into clean IkarisMC sections
- * (display, gameplay, performance, world-rules) in ikaris/ikaris.yml without
- * exposing upstream bukkit/spigot/purpur/paper/leaf/gale section names.
+ * Provides direct two-way access to EVERY server YAML file through {@code ikaris/ikaris.yml}
+ * under the A–Z sorted {@code server-yamls.<alias>.*} section:
+ *   - Root YAMLs: bukkit.yml, commands.yml, help.yml, permissions.yml, pufferfish.yml, purpur.yml, spigot.yml
+ *   - All config/*.yml files (auto-discovered, sorted A–Z: gale-*, leaf-global, paper-*, custom configs)
+ *   - Per-world overrides: <world>/paper-world.yml and <world>/gale-world.yml (auto-discovered)
  *
- * Source ownership is tracked internally in ikaris/.yaml-source-map.tsv.
+ * Intentionally excludes {@code plugins/} (which can hold tens of thousands of playerdata files and secrets).
+ * Legacy {@code ikaris/.yaml-source-map.tsv} mappings continue to sync for backward compatibility.
  */
 public final class IkarisLeafBridge {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(IkarisLeafBridge.class);
     private static final Path SOURCE_MAP_PATH = Path.of("ikaris", ".yaml-source-map.tsv");
-    private static final List<String> UPSTREAM_FILES = List.of(
+    private static final List<String> ROOT_YAMLS = List.of(
             "bukkit.yml",
-            "spigot.yml",
+            "commands.yml",
+            "help.yml",
+            "permissions.yml",
+            "pufferfish.yml",
             "purpur.yml",
-            "config/paper-global.yml",
-            "config/paper-world-defaults.yml",
-            "config/leaf-global.yml",
-            "config/gale-global.yml",
-            "config/gale-world-defaults.yml"
+            "spigot.yml"
     );
+    private static final Set<String> SKIP_WORLD_DIRS = Set.of(
+            "backups", "cache", "config", "ikaris", "libraries", "logs", "players", "plugins", "versions"
+    );
+
+    public record MirroredYaml(String alias, String relativePath, int keyCount) {}
 
     private IkarisLeafBridge() {}
 
-    public static void syncToLeafConfigs() {
-        // 0. Push any mapped settings from ikaris/ikaris.yml back to their owning server YAML files
+    /** Discovers all existing server YAML files sorted A–Z by relative path (mapped to clean aliases). */
+    public static Map<String, String> discoverServerYamls(Path rootDir) {
+        Map<String, String> aliasToPath = new TreeMap<>();
+        TreeSet<String> found = new TreeSet<>();
+
+        for (String name : ROOT_YAMLS) {
+            Path p = rootDir.resolve(name);
+            if (Files.isRegularFile(p)) found.add(name);
+        }
+        Path configDir = rootDir.resolve("config");
+        if (Files.isDirectory(configDir)) {
+            try (var stream = Files.list(configDir)) {
+                stream.filter(Files::isRegularFile).forEach(p -> {
+                    String fn = p.getFileName().toString();
+                    String lower = fn.toLowerCase(Locale.ROOT);
+                    if ((lower.endsWith(".yml") || lower.endsWith(".yaml")) && !lower.endsWith(".tmp")) {
+                        found.add("config/" + fn);
+                    }
+                });
+            } catch (IOException ignored) {}
+        }
+        // Per-world paper-world.yml / gale-world.yml overrides
+        try (var stream = Files.list(rootDir)) {
+            stream.filter(Files::isDirectory).forEach(dir -> {
+                String dirName = dir.getFileName().toString();
+                if (dirName.startsWith(".") || SKIP_WORLD_DIRS.contains(dirName.toLowerCase(Locale.ROOT))) return;
+                for (String override : new String[]{"paper-world.yml", "gale-world.yml"}) {
+                    if (Files.isRegularFile(dir.resolve(override))) {
+                        found.add(dirName + "/" + override);
+                    }
+                }
+            });
+        } catch (IOException ignored) {}
+
+        for (String rel : found) {
+            String alias = toAlias(rel);
+            int suffix = 2;
+            String candidate = alias;
+            while (aliasToPath.containsKey(candidate)) {
+                candidate = alias + "-" + suffix++;
+            }
+            aliasToPath.put(candidate, rel);
+        }
+        return aliasToPath;
+    }
+
+    static String toAlias(String relativePath) {
+        String clean = relativePath.replace('\\', '/');
+        if (clean.endsWith(".yml")) clean = clean.substring(0, clean.length() - 4);
+        else if (clean.endsWith(".yaml")) clean = clean.substring(0, clean.length() - 5);
+        if (clean.startsWith("config/")) clean = clean.substring("config/".length());
+        return clean.replace('/', '-').replace('.', '-').toLowerCase(Locale.ROOT);
+    }
+
+    /** Returns a summary of all discovered server YAML files and their mirrored key counts in ikaris.yml. */
+    public static List<MirroredYaml> listMirroredYamls() {
+        Map<String, String> discovered = discoverServerYamls(Path.of("."));
         YamlConfiguration ikarisCfg = IkarisConfig.rawConfig();
-        Map<String, String[]> sourceMap = loadSourceMap();
-        if (!sourceMap.isEmpty() && ikarisCfg != null) {
-            Map<String, Map<String, Object>> batchedByFile = new LinkedHashMap<>();
-            for (Map.Entry<String, String[]> entry : sourceMap.entrySet()) {
-                String ikarisPath = entry.getKey();
-                String targetFile = entry.getValue()[0];
-                String targetKey = entry.getValue()[1];
-                if (ikarisCfg.contains(ikarisPath)) {
-                    Object val = ikarisCfg.get(ikarisPath);
-                    if (val != null && !(val instanceof ConfigurationSection)) {
-                        batchedByFile.computeIfAbsent(targetFile, k -> new LinkedHashMap<>()).put(targetKey, val);
+        List<MirroredYaml> out = new ArrayList<>(discovered.size());
+        for (Map.Entry<String, String> entry : discovered.entrySet()) {
+            String alias = entry.getKey();
+            int count = 0;
+            if (ikarisCfg != null) {
+                ConfigurationSection sec = ikarisCfg.getConfigurationSection("server-yamls." + alias);
+                if (sec != null) {
+                    for (Map.Entry<String, Object> kv : sec.getValues(true).entrySet()) {
+                        if (!(kv.getValue() instanceof ConfigurationSection)) count++;
                     }
                 }
             }
-            for (Map.Entry<String, Map<String, Object>> fileBatch : batchedByFile.entrySet()) {
-                syncYamlIfExists(new File(fileBatch.getKey()), fileBatch.getValue());
+            out.add(new MirroredYaml(alias, entry.getValue(), count));
+        }
+        return out;
+    }
+
+    public static void syncToLeafConfigs() {
+        YamlConfiguration ikarisCfg = IkarisConfig.rawConfig();
+        if (ikarisCfg != null) {
+            // 0a. Push direct server-yamls.<alias>.* edits back to every owning server YAML file.
+            Map<String, String> discovered = discoverServerYamls(Path.of("."));
+            for (Map.Entry<String, String> fileEntry : discovered.entrySet()) {
+                String alias = fileEntry.getKey();
+                String relPath = fileEntry.getValue();
+                ConfigurationSection sec = ikarisCfg.getConfigurationSection("server-yamls." + alias);
+                if (sec == null) continue;
+                Map<String, Object> updates = new LinkedHashMap<>();
+                for (Map.Entry<String, Object> kv : sec.getValues(true).entrySet()) {
+                    if (kv.getValue() != null && !(kv.getValue() instanceof ConfigurationSection)) {
+                        updates.put(kv.getKey(), kv.getValue());
+                    }
+                }
+                if (!updates.isEmpty()) {
+                    syncYamlIfExists(new File(relPath), updates);
+                }
+            }
+
+            // 0b. Backward compatibility: push any legacy .yaml-source-map.tsv mappings too.
+            Map<String, String[]> sourceMap = loadSourceMap();
+            if (!sourceMap.isEmpty()) {
+                Map<String, Map<String, Object>> batchedByFile = new LinkedHashMap<>();
+                for (Map.Entry<String, String[]> entry : sourceMap.entrySet()) {
+                    String ikarisPath = entry.getKey();
+                    String targetFile = entry.getValue()[0];
+                    String targetKey = entry.getValue()[1];
+                    if (ikarisCfg.contains(ikarisPath)) {
+                        Object val = ikarisCfg.get(ikarisPath);
+                        if (val != null && !(val instanceof ConfigurationSection)) {
+                            batchedByFile.computeIfAbsent(targetFile, k -> new LinkedHashMap<>()).put(targetKey, val);
+                        }
+                    }
+                }
+                for (Map.Entry<String, Map<String, Object>> fileBatch : batchedByFile.entrySet()) {
+                    syncYamlIfExists(new File(fileBatch.getKey()), fileBatch.getValue());
+                }
             }
         }
 
@@ -84,9 +191,7 @@ public final class IkarisLeafBridge {
         setStaticBoolean("org.dreeam.leaf.config.modules.network.OptimizeNonFlushPacketSending", "enabled", IkarisConfig.experimentalOptimizeNonFlushPackets());
         setStaticBoolean("org.dreeam.leaf.config.modules.opt.FastRNG", "enableForWorldgen", IkarisConfig.experimentalUnsafeWorldgenRng());
 
-        // 3. Persist the same values to config/leaf-global.yml using Leaf's REAL key paths
-        //    (verified against Leaf ver/26.3 ConfigCategory + module sources). Earlier versions wrote to
-        //    a non-existent "opt." section, which Leaf ignored and which only polluted the file.
+        // 3. Persist the same values to config/leaf-global.yml using Leaf's REAL key paths.
         Map<String, Object> leafUpdates = new LinkedHashMap<>();
         leafUpdates.put("async.async-mob-spawning.enabled", IkarisConfig.asyncMobSpawning());
         leafUpdates.put("async.async-pathfinding.enabled", enableAsyncPathfinding);
@@ -98,103 +203,68 @@ public final class IkarisLeafBridge {
         leafUpdates.put("performance.dab.enabled", IkarisConfig.dabEnabled());
         leafUpdates.put("performance.faster-random-generator.enable-for-worldgen", IkarisConfig.experimentalUnsafeWorldgenRng());
         syncYamlIfExists(new File("config", "leaf-global.yml"), leafUpdates);
-
-        // Settings such as fast-distance-fma, sensor-throttling, stationary-entity-skip, villager-poi-cooldown,
-        // fast-block-entity-isremoved, optimize-path-follow, skip-empty-event-checks, skip-unloaded-chunk-edge-checks
-        // and fast-random do not exist in Leaf 26.3 and are intentionally no longer pushed to leaf-global.yml.
-        // Gale's separate DAB switch is no longer written either: Leaf's own DAB (performance.dab) is authoritative
-        // and writing both could double-apply activation throttling.
     }
 
     /**
-     * Imports missing keys from server YAML files into clean IkarisMC category sections
-     * (display, gameplay, performance, world-rules) while recording their source file
-     * internally in ikaris/.yaml-source-map.tsv.
+     * Imports every missing key from every discovered server YAML file directly into
+     * {@code server-yamls.<alias>.*} in {@code ikaris/ikaris.yml} (sorted A–Z).
      */
     public static synchronized void importMissingDefaultsFromServerYamls() {
         File ikarisFile = new File("ikaris", "ikaris.yml");
         if (!ikarisFile.exists()) return;
 
         try {
-            YamlConfiguration ikarisCfg = YamlConfiguration.loadConfiguration(ikarisFile);
-            Map<String, String[]> sourceMap = loadSourceMap();
-            boolean ikarisChanged = false;
-            boolean mapChanged = false;
-
-            TreeMap<String, Object> pendingImports = new TreeMap<>();
-            for (String relPath : UPSTREAM_FILES) {
-                File targetFile = new File(relPath);
-                if (!targetFile.exists()) continue;
-
-                YamlConfiguration targetCfg = YamlConfiguration.loadConfiguration(targetFile);
-                for (Map.Entry<String, Object> entry : targetCfg.getValues(true).entrySet()) {
-                    if (entry.getValue() instanceof ConfigurationSection || entry.getValue() == null) continue;
-                    String origKey = entry.getKey();
-                    if (findMappedIkarisPath(sourceMap, relPath, origKey) != null) continue;
-
-                    String category = classifySection(origKey);
-                    String candidatePath = category + "." + origKey;
-                    int suffix = 2;
-                    while (sourceMap.containsKey(candidatePath) || ikarisCfg.contains(candidatePath) || pendingImports.containsKey(candidatePath)) {
-                        candidatePath = category + ".variant-" + suffix + "." + origKey;
-                        suffix++;
-                    }
-                    pendingImports.put(candidatePath, entry.getValue());
-                    sourceMap.put(candidatePath, new String[]{relPath, origKey});
-                    mapChanged = true;
-                }
-            }
-            for (Map.Entry<String, Object> imp : pendingImports.entrySet()) {
-                ikarisCfg.set(imp.getKey(), imp.getValue());
-                ikarisChanged = true;
-            }
-
-            if (mapChanged) saveSourceMap(sourceMap);
-            if (ikarisChanged) {
-                ikarisCfg.save(ikarisFile);
-                LOGGER.info("Imported server YAML defaults into clean IkarisMC sections in ikaris/ikaris.yml.");
+            int imported = importAllServerYamls(Path.of("."), ikarisFile.toPath());
+            if (imported > 0) {
+                LOGGER.info("Mirrored {} server YAML key(s) into ikaris/ikaris.yml under server-yamls.* (A-Z).", imported);
                 IkarisConfig.load();
             }
         } catch (Throwable t) {
-            LOGGER.warn("Failed to import server YAML defaults into ikaris.yml: {}", t.getMessage());
+            LOGGER.warn("Failed to mirror server YAML defaults into ikaris.yml: {}", t.getMessage());
         }
     }
 
-    private static String classifySection(String key) {
-        String k = key.toLowerCase(Locale.ROOT);
-        if (k.contains("message") || k.contains("whitelist") || k.contains("ban") || k.contains("kick")
-                || k.contains("restart") || k.contains("shutdown") || k.contains("motd")
-                || k.contains("tab") || k.contains("display") || k.contains("broadcast")) {
-            return "display";
-        }
-        if (k.contains("spawn-limit") || k.contains("mob-cap") || k.contains("spawning")
-                || k.contains("activation-range") || k.contains("despawn") || k.contains("merge-radius")
-                || k.contains("ticks-per") || k.contains("hopper") || k.contains("redstone")
-                || k.contains("async") || k.contains("dab") || k.contains("ai") || k.contains("pathfind")
-                || k.contains("optim") || k.contains("throttle") || k.contains("chunk")
-                || k.contains("collision") || k.contains("view-distance") || k.contains("simulation")) {
-            return "performance";
-        }
-        if (k.contains("ridable") || k.contains("ride") || k.contains("door") || k.contains("anvil")
-                || k.contains("spawner") || k.contains("villager") || k.contains("phantom")
-                || k.contains("elytra") || k.contains("ender-pearl") || k.contains("bed")
-                || k.contains("crop") || k.contains("sign") || k.contains("silk") || k.contains("gameplay")) {
-            return "gameplay";
-        }
-        return "world-rules";
-    }
+    /** Deterministic import helper (returns number of newly mirrored keys). */
+    static int importAllServerYamls(Path rootDir, Path ikarisPath) throws IOException {
+        YamlConfiguration ikarisCfg = YamlConfiguration.loadConfiguration(ikarisPath.toFile());
+        Map<String, String> discovered = discoverServerYamls(rootDir);
+        Map<String, String[]> sourceMap = loadSourceMap();
+        TreeMap<String, Object> pendingImports = new TreeMap<>();
+        boolean mapChanged = false;
 
-    private static String findMappedIkarisPath(Map<String, String[]> map, String file, String origKey) {
-        for (Map.Entry<String, String[]> e : map.entrySet()) {
-            if (e.getValue()[0].equals(file) && e.getValue()[1].equals(origKey)) {
-                return e.getKey();
+        for (Map.Entry<String, String> fileEntry : discovered.entrySet()) {
+            String alias = fileEntry.getKey();
+            String relPath = fileEntry.getValue();
+            File targetFile = rootDir.resolve(relPath).toFile();
+            if (!targetFile.isFile()) continue;
+
+            YamlConfiguration targetCfg = YamlConfiguration.loadConfiguration(targetFile);
+            for (Map.Entry<String, Object> kv : targetCfg.getValues(true).entrySet()) {
+                if (kv.getValue() == null || kv.getValue() instanceof ConfigurationSection) continue;
+                String origKey = kv.getKey();
+                String targetPath = "server-yamls." + alias + "." + origKey;
+                if (!ikarisCfg.contains(targetPath)) {
+                    pendingImports.put(targetPath, kv.getValue());
+                }
+                if (!sourceMap.containsKey(targetPath)) {
+                    sourceMap.put(targetPath, new String[]{relPath, origKey});
+                    mapChanged = true;
+                }
             }
         }
-        return null;
+
+        if (mapChanged) saveSourceMap(sourceMap);
+        if (pendingImports.isEmpty()) return 0;
+
+        for (Map.Entry<String, Object> imp : pendingImports.entrySet()) {
+            ikarisCfg.set(imp.getKey(), imp.getValue());
+        }
+        saveAtomically(ikarisCfg, ikarisPath);
+        return pendingImports.size();
     }
 
     private static Map<String, String[]> loadSourceMap() {
-        Map<String, String[]> map = new LinkedHashMap<>();
+        Map<String, String[]> map = new TreeMap<>();
         try {
             if (!Files.exists(SOURCE_MAP_PATH)) return map;
             for (String line : Files.readAllLines(SOURCE_MAP_PATH, StandardCharsets.UTF_8)) {
@@ -214,7 +284,9 @@ public final class IkarisLeafBridge {
             for (Map.Entry<String, String[]> e : map.entrySet()) {
                 sb.append(e.getKey()).append('\t').append(e.getValue()[0]).append('\t').append(e.getValue()[1]).append('\n');
             }
-            Files.writeString(SOURCE_MAP_PATH, sb.toString(), StandardCharsets.UTF_8);
+            Path tmp = SOURCE_MAP_PATH.resolveSibling(SOURCE_MAP_PATH.getFileName() + ".tmp");
+            Files.writeString(tmp, sb.toString(), StandardCharsets.UTF_8);
+            moveAtomically(tmp, SOURCE_MAP_PATH);
         } catch (Throwable ignored) {}
     }
 
@@ -226,18 +298,41 @@ public final class IkarisLeafBridge {
             for (Map.Entry<String, Object> entry : updates.entrySet()) {
                 String path = entry.getKey();
                 Object val = entry.getValue();
-                if (!cfg.contains(path) || !val.equals(cfg.get(path))) {
+                if (!cfg.contains(path) || !sameValue(cfg.get(path), val)) {
                     cfg.set(path, val);
                     changed = true;
                 }
             }
             if (changed) {
-                cfg.save(file);
+                saveAtomically(cfg, file.toPath());
                 LOGGER.info("Synced ikaris.yml settings -> {}", file.getPath());
             }
         } catch (Throwable t) {
             LOGGER.warn("Could not sync ikaris.yml settings to {}: {}", file.getPath(), t.getMessage());
         }
+    }
+
+    private static void saveAtomically(YamlConfiguration cfg, Path target) throws IOException {
+        if (target.getParent() != null) Files.createDirectories(target.getParent());
+        Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+        cfg.save(tmp.toFile());
+        moveAtomically(tmp, target);
+    }
+
+    private static void moveAtomically(Path tmp, Path target) throws IOException {
+        try {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException ex) {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static boolean sameValue(Object current, Object wanted) {
+        if (current == null || wanted == null) return current == wanted;
+        if (current instanceof Number a && wanted instanceof Number b) {
+            return a.doubleValue() == b.doubleValue();
+        }
+        return current.equals(wanted);
     }
 
     private static void setStaticInt(String className, String fieldName, int value) {
@@ -246,8 +341,7 @@ public final class IkarisLeafBridge {
             Field f = cls.getDeclaredField(fieldName);
             f.setAccessible(true);
             f.setInt(null, value);
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) {}
     }
 
     private static boolean isStaticNonNull(String className, String fieldName) {
@@ -267,7 +361,6 @@ public final class IkarisLeafBridge {
             Field f = cls.getDeclaredField(fieldName);
             f.setAccessible(true);
             f.setBoolean(null, value);
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) {}
     }
 }

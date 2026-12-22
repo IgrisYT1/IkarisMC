@@ -88,6 +88,7 @@ public final class IkarisConfig {
     private static volatile boolean adaptiveScaleMobCaps = true;
     private static volatile int adaptiveMobCapFloorPercent = 60;
     private static volatile String performanceProfile = "auto";
+    private static volatile String chunkTimingMode = "auto";
     private static volatile int maxSimulationDistance = 10;
     private static volatile int maxViewDistance = 12;
     private static volatile int minSimulationDistance = 4;
@@ -210,6 +211,7 @@ public final class IkarisConfig {
 
         // 5. Performance (A-Z)
         cfg.addDefault("performance.profile", "auto");
+        cfg.addDefault("performance.chunk-timing", "auto");
         cfg.addDefault("performance.adaptive-distance.enabled", true);
         cfg.addDefault("performance.adaptive-distance.degrade-mspt", 40.0);
         cfg.addDefault("performance.adaptive-distance.recover-mspt", 30.0);
@@ -254,16 +256,19 @@ public final class IkarisConfig {
         cfg.addDefault("performance.worker-threads", 0);
         cfg.addDefault("performance.world-save-smoothing", true);
 
-        // 6. Security (A-Z)
+        // 8. Security (A-Z)
         cfg.addDefault("security.cmd-whitelist-enabled", true);
         cfg.addDefault("security.connection-throttle-per-ip", false);
         cfg.addDefault("security.max-connections-per-ip-per-sec", 1);
         cfg.addDefault("security.restrict-seed-command", true);
 
-        // 7. World Rules (A-Z)
+        // 9. Server YAML Mirror (A-Z, direct two-way access to every server YAML file)
+        cfg.addDefault("server-yamls", Map.of());
+
+        // 10. World Rules (legacy compatibility mirror, A-Z)
         cfg.addDefault("world-rules", Map.of());
 
-        // 7. Experimental / Plugin-Risk (must stay at bottom, false by default, A-Z)
+        // 11. Experimental / Plugin-Risk (must stay at bottom, false by default, A-Z)
         cfg.addDefault("experimental-unsafe.optimize-non-flush-packet-sending", false);
         cfg.addDefault("experimental-unsafe.parallel-world-ticking", false);
         cfg.addDefault("experimental-unsafe.unsafe-worldgen-rng", false);
@@ -272,9 +277,7 @@ public final class IkarisConfig {
         cfg = organize(cfg);
         applyComments(cfg);
 
-        try {
-            cfg.save(file);
-        } catch (IOException ignored) {}
+        saveYamlAtomically(cfg, file.toPath());
         writeFeaturesGuide(dir);
 
         // Load Alerts
@@ -336,6 +339,8 @@ public final class IkarisConfig {
         // Load Performance
         adaptiveDistanceEnabled = cfg.getBoolean("performance.adaptive-distance.enabled", true);
         performanceProfile = cfg.getString("performance.profile", "auto").trim().toLowerCase(Locale.ROOT);
+        String timing = cfg.getString("performance.chunk-timing", "auto").trim().toLowerCase(Locale.ROOT);
+        chunkTimingMode = (timing.equals("on") || timing.equals("off")) ? timing : "auto";
         adaptiveDegradeMspt = Math.max(25.0, Math.min(48.0, cfg.getDouble("performance.adaptive-distance.degrade-mspt", 40.0)));
         adaptiveViewDegradeMspt = Math.max(adaptiveDegradeMspt + 2.0, Math.min(60.0, cfg.getDouble("performance.adaptive-distance.view-degrade-mspt", 47.0)));
         adaptiveRecoverMspt = Math.max(15.0, Math.min(adaptiveDegradeMspt - 5.0, cfg.getDouble("performance.adaptive-distance.recover-mspt", 30.0)));
@@ -395,12 +400,14 @@ public final class IkarisConfig {
         // Apply the values just loaded from ikaris.yml. Syncing before this point
         // used stale static defaults and ignored administrator overrides on boot.
         IkarisLeafBridge.syncToLeafConfigs();
+        com.ikaris.core.concurrent.IkarisChunkTimings.configure(chunkTimingMode);
+        com.ikaris.core.concurrent.IkarisEntityTimings.configure(chunkTimingMode);
     }
 
     /** Section order in ikaris.yml: A-Z, with the experimental warning block always last. */
     private static final List<String> SECTION_ORDER = List.of(
-            "alerts", "display", "gameplay", "lag-guard", "logging", "network", "performance", "security",
-            "world-rules", "experimental-unsafe");
+            "alerts", "display", "gameplay", "lag-guard", "logging", "network", "performance",
+            "security", "server-yamls", "world-rules", "experimental-unsafe");
 
     private static void applyFormat(YamlConfiguration cfg) {
         cfg.options().indent(2);
@@ -409,10 +416,11 @@ public final class IkarisConfig {
                 "==========================================================",
                 "  IkarisMC Configuration  (ikaris/ikaris.yml)",
                 "  Reload live with: /ikaris reload",
+                "  Sync all server YAMLs: /ikaris yaml sync",
                 "",
                 "  Sections (A-Z): alerts, display, gameplay, lag-guard,",
-                "  logging, network, performance, security, world-rules,",
-                "  experimental-unsafe (keep false).",
+                "  logging, network, performance, security, server-yamls,",
+                "  world-rules, experimental-unsafe (keep false).",
                 "  Keys inside every section are sorted A-Z automatically.",
                 "=========================================================="));
     }
@@ -421,7 +429,7 @@ public final class IkarisConfig {
      * Rebuilds the configuration with sections in SECTION_ORDER and keys sorted A-Z inside each,
      * so the saved file is always tidy, even for older files and keys imported from upstream YAML.
      */
-    private static YamlConfiguration organize(YamlConfiguration source) {
+    static YamlConfiguration organize(YamlConfiguration source) {
         java.util.TreeMap<String, Object> leaves = new java.util.TreeMap<>();
         for (Map.Entry<String, Object> e : source.getValues(true).entrySet()) {
             if (e.getValue() instanceof org.bukkit.configuration.ConfigurationSection) continue;
@@ -448,7 +456,11 @@ public final class IkarisConfig {
                     any = true;
                 }
             }
-            if (!any && (source.isConfigurationSection(section) || section.equals("world-rules"))) out.createSection(section);
+            if (!any && (source.isConfigurationSection(section)
+                    || section.equals("server-yamls")
+                    || section.equals("world-rules"))) {
+                out.createSection(section);
+            }
         }
         return out;
     }
@@ -541,6 +553,7 @@ public final class IkarisConfig {
                 "  Profile, adaptive load governor, threading, mob AI and watchdog.",
                 "=========================================================="));
         cfg.setComments("performance.adaptive-distance", List.of("Dynamically scales view & simulation distance during MSPT spikes."));
+        cfg.setComments("performance.chunk-timing", List.of("Per-chunk random-tick timing used by /ikaris hotspots (needs patches/0005). auto = sample for 2 minutes after lag or a hotspots request, on = always sample (small CPU cost), off = never. Outside sampling the patch costs one boolean read per chunk tick."));
         cfg.setComments("performance.profile", List.of("Hardware profile: auto | low-end | balanced | high-end | custom. auto picks from CPU quota and max heap. Non-custom profiles apply a tested set of server YAML values ONCE per profile change (a restart is needed for them to load); custom never touches them."));
         cfg.setComments("performance.adaptive-distance.degrade-mspt", List.of("Average MSPT at which simulation distance starts shrinking (lower = reacts earlier; low-end profile uses 35)."));
         cfg.setComments("performance.adaptive-distance.recover-mspt", List.of("Average MSPT below which distances/mob caps are restored step by step after 30s of health."));
@@ -596,10 +609,21 @@ public final class IkarisConfig {
         cfg.setComments("security.cmd-whitelist-enabled", List.of("Requires BOTH OP and an entry in players/cmd-whitelist.json to see or run /ikaris, /tps, /tpsbar, /threads, /entities, /ram, /uptime, /plugins, /pl, /ver, /version, /about, /timings, /paper, /purpur, /leaf, /spigot, /seed, and namespace prefixes."));
         cfg.setComments("security.restrict-seed-command", List.of("Blocks /seed and /minecraft:seed for non-admin players."));
 
+        cfg.setComments("server-yamls", List.of("",
+                "==========================================================",
+                "  SERVER YAML MIRROR (DIRECT TWO-WAY ACCESS)",
+                "  Every server YAML file (bukkit, commands, config/*, help,",
+                "  permissions, pufferfish, purpur, spigot, <world>/paper-world)",
+                "  is mirrored here in A-Z order and synced back atomically on",
+                "  boot, /ikaris reload, and /ikaris yaml sync.",
+                "  (plugins/ is excluded for security and size.)",
+                "=========================================================="));
+
         cfg.setComments("world-rules", List.of("",
                 "==========================================================",
-                "  WORLD RULES",
-                "  Mirror of bukkit/spigot/paper/leaf settings, synced both ways on boot and /ikaris reload.",
+                "  WORLD RULES (LEGACY COMPATIBILITY MIRROR)",
+                "  Retained for older ikaris.yml files; new server YAMLs are",
+                "  mirrored directly under server-yamls.<alias>.* above.",
                 "=========================================================="));
 
         cfg.setComments("experimental-unsafe", List.of(
@@ -618,12 +642,6 @@ public final class IkarisConfig {
 
     // Alerts Getters (A-Z)
     public static boolean altAccountDiscordAlerts() { return altAccountDiscordAlerts; }
-    public static String performanceProfile() { return performanceProfile; }
-    public static double adaptiveDegradeMspt() { return adaptiveDegradeMspt; }
-    public static double adaptiveViewDegradeMspt() { return adaptiveViewDegradeMspt; }
-    public static double adaptiveRecoverMspt() { return adaptiveRecoverMspt; }
-    public static boolean adaptiveScaleMobCaps() { return adaptiveScaleMobCaps; }
-    public static int adaptiveMobCapFloorPercent() { return adaptiveMobCapFloorPercent; }
     public static String altAccountDiscordWebhookUrl() { return altAccountDiscordWebhookUrl; }
     public static boolean anticheatDiscordAlerts() { return anticheatDiscordAlerts; }
     public static String anticheatDiscordWebhookUrl() { return anticheatDiscordWebhookUrl; }
@@ -679,16 +697,23 @@ public final class IkarisConfig {
     public static YamlConfiguration rawConfig() { return lastLoadedConfig; }
 
     // Performance Getters (A-Z)
+    public static double adaptiveDegradeMspt() { return adaptiveDegradeMspt; }
     public static boolean adaptiveDistanceEnabled() { return adaptiveDistanceEnabled; }
+    public static int adaptiveMobCapFloorPercent() { return adaptiveMobCapFloorPercent; }
+    public static double adaptiveRecoverMspt() { return adaptiveRecoverMspt; }
+    public static boolean adaptiveScaleMobCaps() { return adaptiveScaleMobCaps; }
+    public static double adaptiveViewDegradeMspt() { return adaptiveViewDegradeMspt; }
     public static boolean asyncEntityTracking() { return asyncEntityTracking; }
     public static boolean asyncMobSpawning() { return asyncMobSpawning; }
     public static boolean asyncPathfinding() { return asyncPathfinding; }
     public static boolean asyncPlayerSave() { return asyncPlayerSave; }
     public static int autoRestartHours() { return autoRestartHours; }
     public static boolean biomeLightCache() { return biomeLightCache; }
+    public static int chunkThreads() { return chunkThreads; }
+    public static String chunkTimingMode() { return chunkTimingMode; }
     public static boolean dabEnabled() { return dabEnabled; }
-    public static long emergencySaveStallMs() { return emergencySaveStallMs; }
     public static int denseMobAiCapPerChunk() { return denseMobAiCapPerChunk; }
+    public static long emergencySaveStallMs() { return emergencySaveStallMs; }
     public static double entityActivationRange() { return entityActivationRange; }
     public static boolean entityAiOptimizer() { return entityAiOptimizer; }
     public static boolean fastBlockEntityIsRemoved() { return fastBlockEntityIsRemoved; }
@@ -701,6 +726,8 @@ public final class IkarisConfig {
     public static int minSimulationDistance() { return minSimulationDistance; }
     public static int minViewDistance() { return minViewDistance; }
     public static boolean optimizePathFollow() { return optimizePathFollow; }
+    public static int pathfindingThreads() { return pathfindingThreads; }
+    public static String performanceProfile() { return performanceProfile; }
     public static boolean sensorThrottling() { return sensorThrottling; }
     public static boolean simdMapRendering() { return simdMapRendering; }
     public static boolean skipEmptyEventChecks() { return skipEmptyEventChecks; }
@@ -713,8 +740,6 @@ public final class IkarisConfig {
     public static boolean villagerPoiCooldown() { return villagerPoiCooldown; }
     public static boolean watchdogEnabled() { return watchdogEnabled; }
     public static long watchdogStallMs() { return watchdogStallMs; }
-    public static int chunkThreads() { return chunkThreads; }
-    public static int pathfindingThreads() { return pathfindingThreads; }
     public static int workerThreads() { return workerThreads; }
     public static boolean worldSaveSmoothing() { return worldSaveSmoothing; }
 
@@ -738,7 +763,7 @@ public final class IkarisConfig {
         try {
             Files.createDirectories(PLUGIN_WHITELIST_FILE.getParent());
             if (!Files.exists(PLUGIN_WHITELIST_FILE)) {
-                Files.writeString(PLUGIN_WHITELIST_FILE, "[]\n", StandardCharsets.UTF_8);
+                writeAtomic(PLUGIN_WHITELIST_FILE, "[]\n");
                 pluginShowWhitelist = Set.of();
                 return;
             }
@@ -750,7 +775,10 @@ public final class IkarisConfig {
                     for (String part : inner.split(",")) {
                         String clean = part.trim();
                         if (clean.startsWith("\"") && clean.endsWith("\"") && clean.length() >= 2) {
-                            clean = clean.substring(1, clean.length() - 1).trim();
+                            clean = clean.substring(1, clean.length() - 1)
+                                    .replace("\\\"", "\"")
+                                    .replace("\\\\", "\\")
+                                    .trim();
                         }
                         if (!clean.isEmpty()) wl.add(clean.toLowerCase(Locale.ROOT));
                     }
@@ -793,16 +821,40 @@ public final class IkarisConfig {
             Collections.sort(sorted);
             StringBuilder sb = new StringBuilder("[\n");
             for (int i = 0; i < sorted.size(); i++) {
-                sb.append("  \"").append(sorted.get(i).replace("\"", "")).append("\"");
+                String escaped = sorted.get(i).replace("\\", "\\\\").replace("\"", "\\\"");
+                sb.append("  \"").append(escaped).append("\"");
                 if (i + 1 < sorted.size()) sb.append(",");
                 sb.append("\n");
             }
             sb.append("]\n");
-            Files.writeString(PLUGIN_WHITELIST_FILE, sb.toString(), StandardCharsets.UTF_8);
+            writeAtomic(PLUGIN_WHITELIST_FILE, sb.toString());
             pluginShowWhitelist = Set.copyOf(entries);
         } catch (IOException ignored) {}
     }
 
+    private static void saveYamlAtomically(YamlConfiguration cfg, Path target) {
+        try {
+            if (target.getParent() != null) Files.createDirectories(target.getParent());
+            Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+            cfg.save(tmp.toFile());
+            moveAtomically(tmp, target);
+        } catch (IOException ignored) {}
+    }
+
+    private static void writeAtomic(Path target, String content) throws IOException {
+        if (target.getParent() != null) Files.createDirectories(target.getParent());
+        Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+        Files.writeString(tmp, content, StandardCharsets.UTF_8);
+        moveAtomically(tmp, target);
+    }
+
+    private static void moveAtomically(Path tmp, Path target) throws IOException {
+        try {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException ex) {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
 
     private static void writeFeaturesGuide(File dir) {
         try (InputStream in = IkarisConfig.class.getResourceAsStream("/IkarisMC-Features.md")) {

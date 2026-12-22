@@ -29,8 +29,8 @@ import java.util.zip.ZipOutputStream;
  */
 public final class IkarisQolCommands {
 
-    private static final List<String> SUBCOMMANDS = List.of("backup", "cmdwhitelist", "help", "hotspots", "playit", "reload", "report");
-    private static final List<String> HELP_SECTIONS = List.of("alerts", "display", "gameplay", "lag-guard", "logging", "network", "performance", "security", "world-rules", "experimental-unsafe");
+    private static final List<String> SUBCOMMANDS = List.of("backup", "cmdwhitelist", "doctor", "help", "hotspots", "perf", "phases", "ping", "playit", "reload", "report", "yaml");
+    private static final List<String> HELP_SECTIONS = List.of("alerts", "display", "gameplay", "lag-guard", "logging", "network", "performance", "security", "server-yamls", "world-rules", "experimental-unsafe");
     private static final AtomicBoolean BACKUP_RUNNING = new AtomicBoolean(false);
     private static final DateTimeFormatter BACKUP_TS = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss");
 
@@ -46,29 +46,84 @@ public final class IkarisQolCommands {
                 }
                 if (args.length > 0 && args[0].equalsIgnoreCase("reload")) {
                     IkarisConfig.load();
-                    sender.sendMessage(ChatColor.GREEN + "Reloaded ikaris/ikaris.yml!");
+                    boolean profileChanged = com.ikaris.core.config.IkarisProfiles.applyIfNeeded();
+                    sender.sendMessage(ChatColor.GREEN + "Reloaded ikaris/ikaris.yml!"
+                            + (profileChanged ? ChatColor.YELLOW + " Profile YAML updated — restart once for every change to take effect." : ""));
+                    return true;
+                }
+                if (args.length > 0 && (args[0].equalsIgnoreCase("perf") || args[0].equalsIgnoreCase("telemetry"))) {
+                    sendPerfTelemetry(sender);
+                    return true;
+                }
+                if (args.length > 0 && args[0].equalsIgnoreCase("phases")) {
+                    sendPhasesReport(sender, args.length > 1 ? args[1] : null);
+                    return true;
+                }
+                if (args.length > 0 && args[0].equalsIgnoreCase("ping")) {
+                    sendPingReport(sender, args.length > 1 ? args[1] : null);
+                    return true;
+                }
+                if (args.length > 0 && args[0].equalsIgnoreCase("yaml")) {
+                    handleYamlCommand(sender, args);
                     return true;
                 }
                 if (args.length > 0 && args[0].equalsIgnoreCase("report")) {
                     double[] tps = Bukkit.getTPS();
                     double curTps = tps.length > 0 ? Math.min(20.0, tps[0]) : 20.0;
                     double mspt = Bukkit.getAverageTickTime();
+                    boolean healthy = curTps >= 19.0 && mspt < 35.0;
+                    String hotspotText = healthy ? "None (healthy)" : IkarisPerformanceMonitor.lastHotspot();
                     World mainW = Bukkit.getWorlds().isEmpty() ? null : Bukkit.getWorlds().get(0);
                     String dist = mainW != null ? (mainW.getViewDistance() + "v/" + mainW.getSimulationDistance() + "s") : "n/a";
+                    com.ikaris.core.concurrent.IkarisTickProfiler.Snapshot snap = com.ikaris.core.concurrent.IkarisTickProfiler.snapshot();
+                    com.ikaris.core.concurrent.IkarisMemoryGuard.Snapshot mem = com.ikaris.core.concurrent.IkarisMemoryGuard.snapshot();
+                    com.ikaris.core.network.IkarisPingMonitor.GlobalPingSnapshot pingSnap = com.ikaris.core.network.IkarisPingMonitor.globalSnapshot(mspt);
                     sender.sendMessage(ChatColor.AQUA + String.format(
                             "IkarisMC Report | TPS: %.2f | MSPT: %.2fms (Peak: %.2fms) | Dist: %s | Hotspot: %s | Bottleneck: %s",
                             curTps, mspt, IkarisPerformanceMonitor.peakMspt(), dist,
-                            IkarisPerformanceMonitor.lastHotspot(), IkarisPerformanceMonitor.diagnoseBottleneck()));
+                            hotspotText, IkarisPerformanceMonitor.diagnoseBottleneck()));
+                    sender.sendMessage(ChatColor.GRAY + String.format(
+                            "Smoothness: %d/100 | p95: %.1fms | p99: %.1fms | Jitter: %.1fms | Budget: %d%% | AI range: %d%% | Burst: %s | Mem: %s (%.0f%%, GC %.1f%%)",
+                            snap.smoothnessScore(), snap.p95Ms(), snap.p99Ms(), snap.jitterMs(),
+                            com.ikaris.core.concurrent.IkarisTickBudget.scalePercent(),
+                            com.ikaris.core.concurrent.IkarisEntityBudget.rangeScalePercent(),
+                            com.ikaris.core.concurrent.IkarisBurstGuard.isBurstActive() ? "SMOOTHING" : "idle",
+                            mem.status().label(), mem.usedPercent(), mem.gcTimePercent()));
                     sender.sendMessage(ChatColor.GRAY + String.format(
                             "Throttled AI: %d/%d | CPU: %d | Workers: %d (tasks %d) | Chunk: %d (tasks %d) | Compute queue: %d | Background: %s | IO: %d/64",
                             IkarisEntityManager.lastThrottledMobs(), IkarisEntityManager.lastTotalMobs(),
                             IkarisExecutors.effectiveCpuCount(), IkarisExecutors.workerCount(), IkarisExecutors.activeWorkerTasks(),
                             IkarisExecutors.chunkWorkerCount(), IkarisExecutors.activeChunkTasks(), IkarisExecutors.computeQueueSize(),
                             IkarisExecutors.isBackgroundThrottled() ? "PAUSED" : "ACTIVE", IkarisExecutors.ioQueueSize()));
+                    com.ikaris.core.config.IkarisProfiles.Tier tier = com.ikaris.core.config.IkarisProfiles.resolve(IkarisConfig.performanceProfile());
+                    String pingSummary = pingSnap.players() > 0
+                            ? String.format(" | Ping: avg %.0fms, p95 %dms, jitter %.1fms", pingSnap.avgMs(), pingSnap.p95Ms(), pingSnap.avgJitterMs())
+                            : "";
+                    sender.sendMessage(ChatColor.GRAY + String.format(
+                            "Profile: %s | Governor level: %d/3 | Chunk timing: %s | Heap max: %d MB%s",
+                            tier == null ? "custom" : tier.id(), com.ikaris.core.concurrent.IkarisAdaptiveScaler.pressureLevel(),
+                            com.ikaris.core.concurrent.IkarisChunkTimings.isSampling() ? "sampling" : "idle",
+                            Runtime.getRuntime().maxMemory() / (1024L * 1024L), pingSummary));
+                    return true;
+                }
+                if (args.length > 0 && args[0].equalsIgnoreCase("doctor")) {
+                    IkarisDoctor.run(sender);
                     return true;
                 }
                 if (args.length > 0 && args[0].equalsIgnoreCase("hotspots")) {
-                    IkarisPerformanceMonitor.sendTopHotspotsAsync(sender, args.length > 1 ? args[1] : null);
+                    String worldArg = null;
+                    boolean showAll = false;
+                    if (args.length > 1) {
+                        if ("all".equalsIgnoreCase(args[1])) {
+                            showAll = true;
+                        } else {
+                            worldArg = args[1];
+                            if (args.length > 2 && "all".equalsIgnoreCase(args[2])) {
+                                showAll = true;
+                            }
+                        }
+                    }
+                    IkarisPerformanceMonitor.sendTopHotspotsAsync(sender, worldArg, showAll);
                     return true;
                 }
                 if (args.length > 0 && args[0].equalsIgnoreCase("cmdwhitelist")) {
@@ -97,7 +152,7 @@ public final class IkarisQolCommands {
                     });
                     return true;
                 }
-                sender.sendMessage(ChatColor.AQUA + "IkarisMC | /ikaris <backup|help|hotspots|playit|cmdwhitelist|reload|report> | /tps | /tpsbar | /threads | /entities | /creator");
+                sender.sendMessage(ChatColor.AQUA + "IkarisMC | /ikaris <backup|cmdwhitelist|doctor|help|hotspots|perf|phases|ping|playit|reload|report|yaml> | /tps | /tpsbar | /threads | /entities | /creator");
                 return true;
             }
 
@@ -109,6 +164,14 @@ public final class IkarisQolCommands {
                     List<String> out = new ArrayList<>();
                     for (String sub : SUBCOMMANDS) {
                         if (sub.startsWith(prefix)) out.add(sub);
+                    }
+                    return out;
+                }
+                if (args.length == 2 && args[0].equalsIgnoreCase("yaml")) {
+                    String prefix = args[1].toLowerCase();
+                    List<String> out = new ArrayList<>();
+                    for (String act : List.of("list", "sync")) {
+                        if (act.startsWith(prefix)) out.add(act);
                     }
                     return out;
                 }
@@ -145,8 +208,29 @@ public final class IkarisQolCommands {
                 if (args.length == 2 && args[0].equalsIgnoreCase("hotspots")) {
                     String prefix = args[1].toLowerCase();
                     List<String> out = new ArrayList<>();
+                    if ("all".startsWith(prefix)) out.add("all");
                     for (World w : Bukkit.getWorlds()) {
                         if (w.getName().toLowerCase().startsWith(prefix)) out.add(w.getName());
+                    }
+                    return out;
+                }
+                if (args.length == 3 && args[0].equalsIgnoreCase("hotspots") && !"all".equalsIgnoreCase(args[1])) {
+                    String prefix = args[2].toLowerCase();
+                    if ("all".startsWith(prefix)) return List.of("all");
+                }
+                if (args.length == 2 && args[0].equalsIgnoreCase("phases")) {
+                    String prefix = args[1].toLowerCase();
+                    List<String> out = new ArrayList<>();
+                    for (World w : Bukkit.getWorlds()) {
+                        if (w.getName().toLowerCase().startsWith(prefix)) out.add(w.getName());
+                    }
+                    return out;
+                }
+                if (args.length == 2 && args[0].equalsIgnoreCase("ping")) {
+                    String prefix = args[1].toLowerCase();
+                    List<String> out = new ArrayList<>();
+                    for (org.bukkit.entity.Player pl : Bukkit.getOnlinePlayers()) {
+                        if (pl.getName().toLowerCase().startsWith(prefix)) out.add(pl.getName());
                     }
                     return out;
                 }
@@ -174,12 +258,14 @@ public final class IkarisQolCommands {
         String target = args[2];
         if ("add".equals(action)) {
             if (IkarisConfig.addPluginShowWhitelist(target)) {
+                refreshOnlineCommands(target);
                 sender.sendMessage(ChatColor.GREEN + "Added '" + target + "' to players/cmd-whitelist.json.");
             } else {
                 sender.sendMessage(ChatColor.YELLOW + "'" + target + "' is already in players/cmd-whitelist.json.");
             }
         } else if ("remove".equals(action)) {
             if (IkarisConfig.removePluginShowWhitelist(target)) {
+                refreshOnlineCommands(target);
                 sender.sendMessage(ChatColor.GREEN + "Removed '" + target + "' from players/cmd-whitelist.json.");
             } else {
                 sender.sendMessage(ChatColor.YELLOW + "'" + target + "' was not in players/cmd-whitelist.json.");
@@ -189,9 +275,149 @@ public final class IkarisQolCommands {
         }
     }
 
+    private static void refreshOnlineCommands(String target) {
+        if (target == null || target.isBlank()) return;
+        for (org.bukkit.entity.Player online : Bukkit.getOnlinePlayers()) {
+            if (online.getName().equalsIgnoreCase(target)
+                    || online.getUniqueId().toString().equalsIgnoreCase(target)) {
+                online.updateCommands();
+            }
+        }
+    }
+
+    private static void sendPerfTelemetry(CommandSender sender) {
+        com.ikaris.core.concurrent.IkarisTickProfiler.Snapshot snap = com.ikaris.core.concurrent.IkarisTickProfiler.snapshot();
+        com.ikaris.core.concurrent.IkarisMemoryGuard.Snapshot mem = com.ikaris.core.concurrent.IkarisMemoryGuard.snapshot();
+        int score = snap.smoothnessScore();
+        ChatColor scoreColor = score >= 85 ? ChatColor.GREEN : (score >= 60 ? ChatColor.YELLOW : ChatColor.RED);
+        ChatColor memColor = switch (mem.status()) {
+            case HEALTHY -> ChatColor.GREEN;
+            case ELEVATED -> ChatColor.YELLOW;
+            case GC_PRESSURE, LEAK_SUSPECT -> ChatColor.RED;
+        };
+        sender.sendMessage(ChatColor.AQUA + "=== IkarisMC Smoothness Telemetry (" + snap.samples() + " ticks / 60s window) ===");
+        sender.sendMessage(ChatColor.GRAY + "Smoothness: " + scoreColor + score + "/100"
+                + ChatColor.GRAY + " | Tick Budget: " + ChatColor.YELLOW + com.ikaris.core.concurrent.IkarisTickBudget.scalePercent() + "%"
+                + ChatColor.GRAY + " | Burst Guard: "
+                + (com.ikaris.core.concurrent.IkarisBurstGuard.isBurstActive()
+                        ? (ChatColor.YELLOW + "SMOOTHING (" + com.ikaris.core.concurrent.IkarisBurstGuard.lastReason() + ")")
+                        : (ChatColor.GREEN + "IDLE"))
+                + ChatColor.GRAY + " (total=" + com.ikaris.core.concurrent.IkarisBurstGuard.totalBurstsDetected() + ")");
+        sender.sendMessage(ChatColor.GRAY + String.format(
+                "MSPT avg=%.1f | p50=%.1f | p95=%.1f | p99=%.1f | max=%.1f | jitter=%.1fms",
+                snap.avgMs(), snap.p50Ms(), snap.p95Ms(), snap.p99Ms(), snap.maxMs(), snap.jitterMs()));
+        sender.sendMessage(ChatColor.GRAY + String.format(
+                "Spikes (>50ms): %d | Hitches (>100ms): %d | History (20s): %s",
+                snap.spikesOver50Ms(), snap.hitchesOver100Ms(),
+                snap.sparkline().isEmpty() ? "(warming up)" : (ChatColor.AQUA + snap.sparkline())));
+        sender.sendMessage(ChatColor.GRAY + "Memory: " + memColor + mem.status().label()
+                + ChatColor.GRAY + String.format(" | Heap: %d/%d MB (%.0f%%) | Alloc: %.1f MB/s | GC: %.1f%% (%d pauses, %dms) | Leak streak: %d",
+                mem.usedMb(), mem.maxMb(), mem.usedPercent(), mem.allocRateMbPerSec(),
+                mem.gcTimePercent(), mem.recentGcCount(), mem.recentGcTimeMs(), mem.risingBaselineStreak()));
+    }
+
+    private static void sendPhasesReport(CommandSender sender, String worldFilter) {
+        boolean wasEmpty = !com.ikaris.core.concurrent.IkarisEntityTimings.hasData();
+        com.ikaris.core.concurrent.IkarisEntityTimings.requestSampling(120_000L);
+        String scope = (worldFilter != null && !worldFilter.isBlank()) ? " (" + worldFilter + ")" : " (all worlds)";
+        sender.sendMessage(ChatColor.AQUA + "=== IkarisMC Phase & Entity Timings" + scope + " ===");
+        sender.sendMessage(ChatColor.GRAY + String.format(
+                "Adaptive AI Range: %d%% (mob=%.0fm, villager=%.0fm) | GoalSelector rate: %d | Sampling: %s",
+                com.ikaris.core.concurrent.IkarisEntityBudget.rangeScalePercent(),
+                com.ikaris.core.concurrent.IkarisEntityBudget.effectiveMobRange(IkarisConfig.entityActivationRange()),
+                com.ikaris.core.concurrent.IkarisEntityBudget.effectiveVillagerRange(IkarisConfig.villagerActivationRange()),
+                com.ikaris.core.concurrent.IkarisNmsHooks.goalSelectorRate(3),
+                com.ikaris.core.concurrent.IkarisEntityTimings.active() ? "active" : "off"));
+
+        var phases = com.ikaris.core.concurrent.IkarisEntityTimings.phases(worldFilter);
+        if (phases.isEmpty()) {
+            sender.sendMessage(ChatColor.GRAY + (wasEmpty
+                    ? "Started 2-minute sampling window. Run /ikaris phases again after NMS timing hooks record samples."
+                    : "No recent phase samples recorded yet."));
+            return;
+        }
+        for (var ps : phases) {
+            sender.sendMessage(ChatColor.YELLOW + String.format(
+                    "  [%s] %-14s avg=%.2fms | peak=%.2fms (%d samples)",
+                    ps.world(), ps.phase().label(), ps.avgMs(), ps.peakMs(), ps.samples()));
+        }
+        var topTypes = com.ikaris.core.concurrent.IkarisEntityTimings.topEntityTypes(worldFilter, 8);
+        if (!topTypes.isEmpty()) {
+            sender.sendMessage(ChatColor.AQUA + "Top Entity Types:");
+            for (var es : topTypes) {
+                sender.sendMessage(ChatColor.GRAY + String.format(
+                        "  [%s] %s -> avg=%.3fms | peak=%.3fms (%d samples)",
+                        es.world(), es.entityType(), es.avgMs(), es.peakMs(), es.samples()));
+            }
+        }
+    }
+
+    private static void sendPingReport(CommandSender sender, String targetName) {
+        double mspt = Bukkit.getAverageTickTime();
+        if (targetName != null && !targetName.isBlank()) {
+            org.bukkit.entity.Player target = Bukkit.getPlayerExact(targetName);
+            if (target == null || !target.isOnline()) {
+                sender.sendMessage(ChatColor.RED + "Player '" + targetName + "' is not online.");
+                return;
+            }
+            int livePing = Math.max(0, target.getPing());
+            com.ikaris.core.network.IkarisPingMonitor.record(target.getUniqueId(), livePing);
+            var snap = com.ikaris.core.network.IkarisPingMonitor.playerSnapshot(target.getUniqueId());
+            if (snap == null) {
+                sender.sendMessage(ChatColor.GREEN + target.getName() + " ping: " + livePing + " ms");
+                return;
+            }
+            ChatColor pingColor = snap.currentMs() <= 60 ? ChatColor.GREEN : (snap.currentMs() <= 150 ? ChatColor.YELLOW : ChatColor.RED);
+            sender.sendMessage(ChatColor.AQUA + "IkarisMC Ping | " + target.getName() + ": " + pingColor + snap.currentMs() + "ms"
+                    + ChatColor.GRAY + String.format(" (avg %.0fms | min %dms | max %dms | jitter %.1fms | %d samples)",
+                    snap.avgMs(), snap.minMs(), snap.maxMs(), snap.jitterMs(), snap.samples()));
+            sender.sendMessage(ChatColor.GRAY + String.format(
+                    "Server MSPT: %.1fms (~%.1fms server-induced floor) | Rest is network distance / ISP routing.",
+                    mspt, Math.max(0.0D, mspt * 0.5D)));
+            return;
+        }
+        var global = com.ikaris.core.network.IkarisPingMonitor.globalSnapshot(mspt);
+        sender.sendMessage(ChatColor.AQUA + "=== IkarisMC Ping & Latency Diagnostics ===");
+        if (global.players() == 0) {
+            sender.sendMessage(ChatColor.GRAY + "No player ping samples yet. Current server MSPT: "
+                    + String.format("%.1fms (~%.1fms server-induced floor).", mspt, global.serverInducedMs()));
+            return;
+        }
+        sender.sendMessage(ChatColor.GRAY + String.format(
+                "Players: %d | min=%dms | avg=%.0fms | p95=%dms | max=%dms | jitter=%.1fms",
+                global.players(), global.minMs(), global.avgMs(), global.p95Ms(), global.maxMs(), global.avgJitterMs()));
+        sender.sendMessage(ChatColor.GRAY + String.format(
+                "Server MSPT: %.1fms (~%.1fms server-induced) | Diagnosis: ",
+                mspt, global.serverInducedMs())
+                + (global.diagnosis().startsWith("Low") ? ChatColor.GREEN : ChatColor.YELLOW) + global.diagnosis());
+        if (global.avgMs() >= 100.0D || global.avgJitterMs() >= 20.0D) {
+            sender.sendMessage(ChatColor.DARK_GRAY + "Tip: See docs/LOW-PING-GUIDE.md for TCP BBR, region & compression tuning.");
+        }
+    }
+
+    private static void handleYamlCommand(CommandSender sender, String[] args) {
+        String action = args.length > 1 ? args[1].toLowerCase(java.util.Locale.ROOT) : "list";
+        if ("sync".equals(action)) {
+            IkarisConfig.load();
+            com.ikaris.core.config.IkarisLeafBridge.importMissingDefaultsFromServerYamls();
+            sender.sendMessage(ChatColor.GREEN + "Synced all server YAML files <-> ikaris/ikaris.yml (server-yamls.*).");
+            return;
+        }
+        var mirrored = com.ikaris.core.config.IkarisLeafBridge.listMirroredYamls();
+        sender.sendMessage(ChatColor.AQUA + "=== Mirrored Server YAML Files in ikaris/ikaris.yml (" + mirrored.size() + ") ===");
+        if (mirrored.isEmpty()) {
+            sender.sendMessage(ChatColor.GRAY + "No server YAML files found yet.");
+            return;
+        }
+        for (var m : mirrored) {
+            sender.sendMessage(ChatColor.YELLOW + "  server-yamls." + m.alias()
+                    + ChatColor.GRAY + " -> " + m.relativePath() + " (" + m.keyCount() + " keys)");
+        }
+        sender.sendMessage(ChatColor.DARK_GRAY + "Run /ikaris yaml sync to mirror new keys and push edits back.");
+    }
+
     private static void sendTogglesHelp(CommandSender sender, String sectionFilter) {
-        java.io.File file = new java.io.File("ikaris", "ikaris.yml");
-        org.bukkit.configuration.file.YamlConfiguration cfg = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(file);
+        org.bukkit.configuration.file.YamlConfiguration cfg = IkarisConfig.rawConfig();
         if (sectionFilter == null) {
             sender.sendMessage(ChatColor.AQUA + "=== IkarisMC Key Features (ikaris/ikaris.yml) ===");
             sender.sendMessage(ChatColor.GOLD + "[Optimization] " + ChatColor.GRAY
@@ -260,19 +486,26 @@ public final class IkarisQolCommands {
     }
 
     private static void runBackupAsync(CommandSender sender) {
+        Path tmpZip = null;
         try {
             Path backupDir = Path.of("backups");
             Files.createDirectories(backupDir);
             Path outZip = backupDir.resolve("ikaris-backup-" + LocalDateTime.now().format(BACKUP_TS) + ".zip");
-            String[] targets = {"ikaris", "players", "config", "server.properties", "bukkit.yml", "spigot.yml", "purpur.yml"};
+            tmpZip = backupDir.resolve(outZip.getFileName() + ".tmp");
+            String[] targets = {
+                    "ikaris", "players", "config",
+                    "server.properties", "bukkit.yml", "spigot.yml", "purpur.yml",
+                    "commands.yml", "permissions.yml"
+            };
             int count = 0;
-            try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(outZip))) {
+            try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(tmpZip))) {
                 for (String t : targets) {
                     Path p = Path.of(t);
                     if (!Files.exists(p)) continue;
                     if (Files.isDirectory(p)) {
                         try (var walk = Files.walk(p)) {
                             for (Path file : walk.filter(Files::isRegularFile).toList()) {
+                                if (file.getFileName().toString().endsWith(".tmp")) continue;
                                 addZipEntry(zos, file);
                                 count++;
                             }
@@ -283,11 +516,20 @@ public final class IkarisQolCommands {
                     }
                 }
             }
+            try {
+                Files.move(tmpZip, outZip, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException ex) {
+                Files.move(tmpZip, outZip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            tmpZip = null;
             long kb = Files.size(outZip) / 1024;
             sendToSender(sender, ChatColor.GREEN + "Backup complete: " + outZip + " (" + count + " files, " + kb + " KB)");
         } catch (Exception e) {
             sendToSender(sender, ChatColor.RED + "Backup failed: " + e.getMessage());
         } finally {
+            if (tmpZip != null) {
+                try { Files.deleteIfExists(tmpZip); } catch (IOException ignored) {}
+            }
             BACKUP_RUNNING.set(false);
         }
     }
@@ -295,12 +537,16 @@ public final class IkarisQolCommands {
 
     private static void sendToSender(CommandSender sender, String message) {
         if (Bukkit.isPrimaryThread()) {
+            if (sender instanceof org.bukkit.entity.Player pl && !pl.isOnline()) return;
             sender.sendMessage(message);
             return;
         }
         org.bukkit.plugin.Plugin plugin = IkarisServerHooks.internalPlugin();
         if (plugin != null && plugin.isEnabled()) {
-            Bukkit.getScheduler().runTask(plugin, () -> sender.sendMessage(message));
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (sender instanceof org.bukkit.entity.Player pl && !pl.isOnline()) return;
+                sender.sendMessage(message);
+            });
         }
     }
 

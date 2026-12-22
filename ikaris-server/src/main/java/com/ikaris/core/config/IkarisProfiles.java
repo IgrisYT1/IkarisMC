@@ -81,7 +81,6 @@ public final class IkarisProfiles {
         if (tier.id().equals(applied)) return false;
 
         // Upstream files are generated before this hook runs; if any is missing, retry on the next boot.
-        File bukkit = new File("bukkit.yml");
         File spigot = new File("spigot.yml");
         File leaf = new File("config", "leaf-global.yml");
         File paperWorld = new File("config", "paper-world-defaults.yml");
@@ -227,7 +226,10 @@ public final class IkarisProfiles {
                 }
             }
             if (changed) {
-                cfg.save(file);
+                Path target = file.toPath();
+                Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+                cfg.save(tmp.toFile());
+                moveAtomically(tmp, target);
                 LOGGER.info("Profile values written to {}", file.getPath());
             }
             return changed;
@@ -254,8 +256,18 @@ public final class IkarisProfiles {
     private static void writeMarker(String id) {
         try {
             Files.createDirectories(MARKER.getParent());
-            Files.writeString(MARKER, id, StandardCharsets.UTF_8);
+            Path tmp = MARKER.resolveSibling(MARKER.getFileName() + ".tmp");
+            Files.writeString(tmp, id, StandardCharsets.UTF_8);
+            moveAtomically(tmp, MARKER);
         } catch (IOException ignored) {
+        }
+    }
+
+    private static void moveAtomically(Path tmp, Path target) throws IOException {
+        try {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException ex) {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
     }
 }

@@ -134,6 +134,15 @@ public final class IkarisServerHooks implements Listener {
             @Override public List<HotspotSnapshot> topHotspots(World world, int limit) {
                 return IkarisPerformanceMonitor.snapshotHotspots(world, limit);
             }
+            @Override public double msptP95() { return com.ikaris.core.concurrent.IkarisTickProfiler.snapshot().p95Ms(); }
+            @Override public double msptP99() { return com.ikaris.core.concurrent.IkarisTickProfiler.snapshot().p99Ms(); }
+            @Override public double msptJitter() { return com.ikaris.core.concurrent.IkarisTickProfiler.snapshot().jitterMs(); }
+            @Override public int smoothnessScore() { return com.ikaris.core.concurrent.IkarisTickProfiler.snapshot().smoothnessScore(); }
+            @Override public double gcTimePercent() { return com.ikaris.core.concurrent.IkarisMemoryGuard.snapshot().gcTimePercent(); }
+            @Override public double heapUsedPercent() { return com.ikaris.core.concurrent.IkarisMemoryGuard.snapshot().usedPercent(); }
+            @Override public int spikeCount60s() { return com.ikaris.core.concurrent.IkarisTickProfiler.snapshot().spikesOver50Ms(); }
+            @Override public boolean burstSmoothingActive() { return com.ikaris.core.concurrent.IkarisBurstGuard.isBurstActive(); }
+            @Override public String memoryStatus() { return com.ikaris.core.concurrent.IkarisMemoryGuard.snapshot().status().label(); }
         });
         LOGGER.info("IkarisMC ({}) initialized | {} | Effective CPUs: {} | Workers: {} | ChunkWorkers: {} | LeafPathfinding: {}",
                 IkarisBrand.SERVER_BRAND, IkarisBrand.madeBy(), IkarisExecutors.effectiveCpuCount(),
@@ -147,27 +156,31 @@ public final class IkarisServerHooks implements Listener {
 
     private static void scheduleTpsBars(Plugin plugin) {
         Bukkit.getScheduler().runTaskTimer(plugin, () -> {
-            if (TPS_BARS.isEmpty() || internalPlugin == null) return;
-            double[] tps = Bukkit.getTPS();
-            double curTps = tps.length > 0 ? Math.min(20.0, tps[0]) : 20.0;
-            double mspt = Bukkit.getAverageTickTime();
-            Runtime rt = Runtime.getRuntime();
-            long usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
-            long maxMb = rt.maxMemory() / (1024 * 1024);
-            BarColor color = curTps >= 19.0 ? BarColor.GREEN : (curTps >= 16.0 ? BarColor.YELLOW : BarColor.RED);
-            String title = String.format("TPS: %.1f | MSPT: %.1f ms | RAM: %d/%d MB", curTps, mspt, usedMb, maxMb);
-            double progress = Math.max(0.0, Math.min(1.0, curTps / 20.0));
-            for (var entry : TPS_BARS.entrySet()) {
-                Player p = Bukkit.getPlayer(entry.getKey());
-                BossBar bar = entry.getValue();
-                if (p == null || !p.isOnline()) {
-                    bar.removeAll();
-                    TPS_BARS.remove(entry.getKey());
-                    continue;
+            try {
+                if (TPS_BARS.isEmpty() || internalPlugin == null) return;
+                double[] tps = Bukkit.getTPS();
+                double curTps = tps.length > 0 ? Math.min(20.0, tps[0]) : 20.0;
+                double mspt = Bukkit.getAverageTickTime();
+                Runtime rt = Runtime.getRuntime();
+                long usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
+                long maxMb = rt.maxMemory() / (1024 * 1024);
+                BarColor color = curTps >= 19.0 ? BarColor.GREEN : (curTps >= 16.0 ? BarColor.YELLOW : BarColor.RED);
+                String title = String.format("TPS: %.1f | MSPT: %.1f ms | RAM: %d/%d MB", curTps, mspt, usedMb, maxMb);
+                double progress = Math.max(0.0, Math.min(1.0, curTps / 20.0));
+                for (var entry : TPS_BARS.entrySet()) {
+                    Player p = Bukkit.getPlayer(entry.getKey());
+                    BossBar bar = entry.getValue();
+                    if (p == null || !p.isOnline()) {
+                        bar.removeAll();
+                        TPS_BARS.remove(entry.getKey());
+                        continue;
+                    }
+                    bar.setTitle(title);
+                    bar.setColor(color);
+                    bar.setProgress(progress);
                 }
-                bar.setTitle(title);
-                bar.setColor(color);
-                bar.setProgress(progress);
+            } catch (Throwable t) {
+                LOGGER.debug("TPS bar update skipped: {}", t.getMessage());
             }
         }, 20L, 20L);
     }
@@ -209,23 +222,35 @@ public final class IkarisServerHooks implements Listener {
         IkarisAutoRestart.start(plugin);
         Bukkit.getScheduler().runTask(plugin, IkarisLeafBridge::importMissingDefaultsFromServerYamls);
         Bukkit.getScheduler().runTaskTimer(plugin, () -> {
-            if (!IkarisConfig.tabPingIndicator() || hasExternalTabPlugin()) return;
+            boolean doTab = IkarisConfig.tabPingIndicator() && !hasExternalTabPlugin();
             for (Player p : Bukkit.getOnlinePlayers()) {
-                updateTabPing(p);
+                if (p == null || !p.isOnline()) continue;
+                com.ikaris.core.network.IkarisPingMonitor.record(p.getUniqueId(), Math.max(0, p.getPing()));
+                if (doTab) {
+                    updateTabPing(p);
+                }
             }
         }, 40L, 40L);
     }
 
+    private static volatile boolean externalTabCached = false;
+    private static volatile long externalTabNextCheckMs = 0L;
+
     private static boolean hasExternalTabPlugin() {
+        long now = System.currentTimeMillis();
+        if (now < externalTabNextCheckMs) return externalTabCached;
+        externalTabNextCheckMs = now + 30_000L;
         for (Plugin pl : Bukkit.getPluginManager().getPlugins()) {
-            if (pl.isEnabled() && EXTERNAL_TAB_PLUGINS.contains(pl.getName().toLowerCase())) {
+            if (pl.isEnabled() && EXTERNAL_TAB_PLUGINS.contains(pl.getName().toLowerCase(java.util.Locale.ROOT))) {
                 if (!externalTabLogged) {
                     externalTabLogged = true;
                     LOGGER.info("External tab plugin '{}' detected; disabling built-in IkarisMC tab ping indicator.", pl.getName());
                 }
+                externalTabCached = true;
                 return true;
             }
         }
+        externalTabCached = false;
         return false;
     }
 
@@ -237,6 +262,7 @@ public final class IkarisServerHooks implements Listener {
     public void onPlayerQuitCleanup(org.bukkit.event.player.PlayerQuitEvent event) {
         UUID id = event.getPlayer().getUniqueId();
         LAST_TAB_PING.remove(id);
+        com.ikaris.core.network.IkarisPingMonitor.remove(id);
         BossBar bar = TPS_BARS.remove(id);
         if (bar != null) bar.removeAll();
     }
@@ -250,6 +276,7 @@ public final class IkarisServerHooks implements Listener {
         LAST_TAB_PING.put(p.getUniqueId(), ping);
         String color = ping <= 60 ? "\u00A7a" : (ping <= 150 ? "\u00A7e" : "\u00A7c");
         String current = p.getPlayerListName();
+        if (current == null || current.isEmpty()) current = p.getName();
         String base = current.replaceFirst("\\s*\u00A78\\[\u00A7[aec]\\d+ms\u00A78\\]$", "");
         String updated = base + " \u00A78[" + color + ping + "ms\u00A78]";
         if (!updated.equals(current)) {
@@ -259,6 +286,7 @@ public final class IkarisServerHooks implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerJoinTabPing(PlayerJoinEvent event) {
+        com.ikaris.core.concurrent.IkarisBurstGuard.recordJoin();
         if (!IkarisConfig.tabPingIndicator() || hasExternalTabPlugin() || internalPlugin == null) return;
         Player p = event.getPlayer();
         Bukkit.getScheduler().runTaskLater(internalPlugin, () -> {
@@ -266,6 +294,11 @@ public final class IkarisServerHooks implements Listener {
                 updateTabPing(p);
             }
         }, 10L);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlayerTeleportBurst(org.bukkit.event.player.PlayerTeleportEvent event) {
+        com.ikaris.core.concurrent.IkarisBurstGuard.recordTeleport();
     }
 
     private static boolean isAdmin(CommandSender sender, String extraPerm) {
@@ -338,7 +371,29 @@ public final class IkarisServerHooks implements Listener {
     }
 
     public static void onServerTick() {
+        com.ikaris.core.concurrent.IkarisTickProfiler.recordTick();
+        com.ikaris.core.concurrent.IkarisTickBudget.onTick();
         IkarisWatchdog.beat();
+        // Phase-staggered 1s housekeeping slots: no two subsystems share the same tick.
+        if (com.ikaris.core.concurrent.IkarisTickBudget.shouldRunPhase(20, com.ikaris.core.concurrent.IkarisTickBudget.PHASE_TIMINGS)) {
+            com.ikaris.core.concurrent.IkarisChunkTimings.tick();
+            com.ikaris.core.concurrent.IkarisEntityTimings.tick();
+        }
+        if (com.ikaris.core.concurrent.IkarisTickBudget.shouldRunPhase(40, com.ikaris.core.concurrent.IkarisTickBudget.PHASE_MEMORY)) {
+            com.ikaris.core.concurrent.IkarisMemoryGuard.sample();
+        }
+        if (com.ikaris.core.concurrent.IkarisTickBudget.shouldRunPhase(20, com.ikaris.core.concurrent.IkarisTickBudget.PHASE_BURST)) {
+            int chunks = 0;
+            for (World w : Bukkit.getWorlds()) chunks += w.getChunkCount();
+            com.ikaris.core.concurrent.IkarisBurstGuard.sampleChunks(chunks);
+        }
+        if (com.ikaris.core.concurrent.IkarisTickBudget.shouldRunPhase(20, com.ikaris.core.concurrent.IkarisTickBudget.PHASE_PERF_HOUSEKEEPING)) {
+            com.ikaris.core.concurrent.IkarisTickProfiler.Snapshot snap = com.ikaris.core.concurrent.IkarisTickProfiler.cached();
+            if (snap.samples() > 0) {
+                com.ikaris.core.concurrent.IkarisEntityBudget.update(
+                        snap.p95Ms(), snap.jitterMs(), com.ikaris.core.concurrent.IkarisBurstGuard.isBurstActive());
+            }
+        }
         IkarisPerformanceMonitor.onTick();
         IkarisEntityManager.tick();
         IkarisLagGuard.tick();
@@ -355,7 +410,16 @@ public final class IkarisServerHooks implements Listener {
         IkarisAutoRestart.clearBar();
         IkarisNetworkManager.onShutdown();
         IkarisWatchdog.stop();
-        IkarisAuditLogger.flush();
+        IkarisEntityManager.clear();
+        IkarisLagGuard.clear();
+        com.ikaris.core.concurrent.IkarisEntityTimings.clear();
+        com.ikaris.core.concurrent.IkarisEntityBudget.reset();
+        com.ikaris.core.concurrent.IkarisTickProfiler.reset();
+        com.ikaris.core.concurrent.IkarisTickBudget.reset();
+        com.ikaris.core.concurrent.IkarisMemoryGuard.reset();
+        com.ikaris.core.concurrent.IkarisBurstGuard.reset();
+        com.ikaris.core.network.IkarisPingMonitor.clear();
+        IkarisAuditLogger.shutdown();
         IkarisExecutors.shutdown();
     }
 
@@ -374,7 +438,7 @@ public final class IkarisServerHooks implements Listener {
                 int chunks = 0;
                 int entities = 0;
                 for (World w : Bukkit.getWorlds()) {
-                    chunks += w.getLoadedChunks().length;
+                    chunks += w.getChunkCount();
                     entities += w.getEntityCount();
                 }
                 String cause = IkarisPerformanceMonitor.diagnoseBottleneck();
@@ -416,9 +480,11 @@ public final class IkarisServerHooks implements Listener {
             @Override
             public boolean execute(CommandSender sender, String label, String[] args) {
                 sender.sendMessage(ChatColor.AQUA + String.format(
-                        "IkarisMC Multithreading | CPUs: %d | Workers: %d (tasks %d) | Chunk: %d (tasks %d) | Compute queue: %d | Background: %s | IO: %d/64",
+                        "IkarisMC Multithreading | CPUs: %d | Workers: %d (tasks %d) | Chunk: %d (tasks %d) | Compute queue: %d | Done: %d | Rejected: %d/%d | Budget: %d%% | Background: %s | IO: %d/64",
                         IkarisExecutors.effectiveCpuCount(), IkarisExecutors.workerCount(), IkarisExecutors.activeWorkerTasks(),
                         IkarisExecutors.chunkWorkerCount(), IkarisExecutors.activeChunkTasks(), IkarisExecutors.computeQueueSize(),
+                        IkarisExecutors.completedComputeCount(), IkarisExecutors.rejectedComputeCount(), IkarisExecutors.rejectedIoCount(),
+                        com.ikaris.core.concurrent.IkarisTickBudget.scalePercent(),
                         IkarisExecutors.isBackgroundThrottled() ? "PAUSED" : "ACTIVE", IkarisExecutors.ioQueueSize()));
                 return true;
             }
