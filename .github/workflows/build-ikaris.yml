@@ -252,57 +252,65 @@ jobs:
           import queue, subprocess, sys, threading, time
           from pathlib import Path
 
-          log_lines = []
-          out_q = queue.Queue()
-          proc = subprocess.Popen(
-              ["java", "-Xms1G", "-Xmx2G", "-jar", "ikaris-server.jar", "--nogui"],
-              cwd="smoke",
-              stdin=subprocess.PIPE,
-              stdout=subprocess.PIPE,
-              stderr=subprocess.STDOUT,
-              text=True,
-              bufsize=1,
-          )
+          def run_once():
+              log_lines = []
+              out_q = queue.Queue()
+              proc = subprocess.Popen(
+                  ["java", "-Xms1G", "-Xmx2G", "-jar", "ikaris-server.jar", "--nogui"],
+                  cwd="smoke",
+                  stdin=subprocess.PIPE,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.STDOUT,
+                  text=True,
+                  bufsize=1,
+              )
 
-          def pump():
-              for line in proc.stdout:
-                  out_q.put(line)
-              out_q.put(None)
+              def pump():
+                  for line in proc.stdout:
+                      out_q.put(line)
+                  out_q.put(None)
 
-          threading.Thread(target=pump, daemon=True).start()
-          ready = False
-          deadline = time.time() + 180
-          while True:
-              if time.time() > deadline:
-                  proc.kill()
-                  raise SystemExit("Smoke test timed out waiting for server boot/shutdown.")
-              try:
-                  line = out_q.get(timeout=1.0)
-              except queue.Empty:
-                  continue
-              if line is None:
-                  break
-              sys.stdout.write(line)
-              log_lines.append(line)
-              if not ready and "Done (" in line:
-                  ready = True
-                  for cmd in [
-                      "ikaris doctor",
-                      "ikaris host",
-                      "ikaris perf",
-                      "ikaris hotspots",
-                      "ikaris ping",
-                      "ikaris phases",
-                      "ikaris plugins",
-                      "ikaris tune",
-                      "ikaris yaml list",
-                      "stop",
-                  ]:
-                      proc.stdin.write(cmd + "\n")
-                      proc.stdin.flush()
-                      time.sleep(0.5)
-          rc = proc.wait(timeout=30)
-          full_log = "".join(log_lines)
+              threading.Thread(target=pump, daemon=True).start()
+              ready = False
+              deadline = time.time() + 180
+              while True:
+                  if time.time() > deadline:
+                      proc.kill()
+                      raise SystemExit("Smoke test timed out waiting for server boot/shutdown.")
+                  try:
+                      line = out_q.get(timeout=1.0)
+                  except queue.Empty:
+                      continue
+                  if line is None:
+                      break
+                  sys.stdout.write(line)
+                  log_lines.append(line)
+                  if not ready and "Done (" in line:
+                      ready = True
+                      for cmd in [
+                          "ikaris doctor",
+                          "ikaris host",
+                          "ikaris perf",
+                          "ikaris hotspots",
+                          "ikaris ping",
+                          "ikaris phases",
+                          "ikaris plugins",
+                          "ikaris tune",
+                          "ikaris yaml list",
+                          "stop",
+                      ]:
+                          proc.stdin.write(cmd + "\n")
+                          proc.stdin.flush()
+                          time.sleep(0.5)
+              rc = proc.wait(timeout=30)
+              return ready, rc, "".join(log_lines)
+
+          # QuantumLeaper creates config/leaf-loader.yml on first run and exits, asking to start again.
+          ready, rc, full_log = run_once()
+          if not ready and "leaf-loader.yml" in full_log and "start the server again" in full_log:
+              print("QuantumLeaper initialized config/leaf-loader.yml; launching server second time...")
+              ready, rc, full_log = run_once()
+
           assert ready, "Server never printed Done ("
           assert rc == 0, f"Unexpected exit code: {rc}"
           for bad in ["NoClassDefFoundError", "NoSuchMethodError", "ClassNotFoundException: com.ikaris", "VerifyError"]:
