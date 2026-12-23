@@ -264,6 +264,15 @@ public final class IkarisGameplayManager implements Listener {
         }
     }
 
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onArmorStandPose(org.bukkit.event.player.PlayerInteractAtEntityEvent e) {
+        if (!IkarisConfig.armorStandPoses()) return;
+        if (e.getHand() != EquipmentSlot.HAND || !e.getPlayer().isSneaking()) return;
+        if (!(e.getRightClicked() instanceof ArmorStand stand) || stand.isMarker()) return;
+        IkarisArmorStandPoses.cyclePose(stand, e.getPlayer());
+        e.setCancelled(true);
+    }
+
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerDeath(PlayerDeathEvent e) {
         Player p = e.getEntity();

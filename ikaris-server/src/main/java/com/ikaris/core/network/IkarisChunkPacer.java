@@ -24,8 +24,33 @@ public final class IkarisChunkPacer {
     private static volatile double effectiveSendRate = 60.0D;
     private static volatile int pacingPercent = 100;
     private static volatile boolean pacingActive = false;
+    private static volatile boolean pacingEnabled = true;
 
     private IkarisChunkPacer() {}
+
+    /** Enables or disables live NMS chunk-batch pacing (true by default). */
+    public static void setPacingEnabled(boolean enabled) {
+        pacingEnabled = enabled;
+    }
+
+    public static boolean isPacingEnabled() {
+        return pacingEnabled;
+    }
+
+    /**
+     * Real NMS hook invoked from {@code PlayerChunkSender#onChunkBatchReceivedByClient(float)}.
+     * When healthy ({@code pacingPercent == 100}) returns the client's requested batch unchanged.
+     * Under burst/jitter/MSPT pressure gently scales batch size (floor 1.0) to prevent upload
+     * bufferbloat and keep player ping steady — without touching Netty packet order.
+     */
+    public static float paceBatchSize(float desiredChunksPerTick) {
+        if (!pacingEnabled || desiredChunksPerTick <= 1.0F || !Float.isFinite(desiredChunksPerTick)) {
+            return desiredChunksPerTick;
+        }
+        int pct = pacingPercent;
+        if (pct >= 100) return desiredChunksPerTick;
+        return Math.max(1.0F, desiredChunksPerTick * (pct / 100.0F));
+    }
 
     /** Verified Paper {@code config/paper-global.yml} chunk-loading defaults per hardware tier. */
     public static PacingProfile profileFor(IkarisProfiles.Tier tier) {
@@ -74,5 +99,6 @@ public final class IkarisChunkPacer {
         effectiveSendRate = 60.0D;
         pacingPercent = 100;
         pacingActive = false;
+        pacingEnabled = true;
     }
 }

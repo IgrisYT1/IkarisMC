@@ -39,14 +39,7 @@ public final class IkarisWatchdog {
     private IkarisWatchdog() {}
 
     public static void printBanner() {
-        LOGGER.info("==========================================================");
-        IkarisBrand.verifyIntegrity();
-        LOGGER.info("  {} {} (Paperweight) | {}",
-                IkarisBrand.SERVER_BRAND, IkarisBrand.VERSION, IkarisBrand.madeBy());
-        LOGGER.info("  Workers: {} | ChunkWorkers: {} | CPUs: {}",
-                IkarisExecutors.workerCount(), IkarisExecutors.chunkWorkerCount(),
-                Runtime.getRuntime().availableProcessors());
-        LOGGER.info("==========================================================");
+        com.ikaris.core.IkarisIdentity.printStartupBanner();
     }
 
     public static synchronized void start() {

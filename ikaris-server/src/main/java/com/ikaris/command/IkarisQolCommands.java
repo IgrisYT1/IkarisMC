@@ -29,7 +29,7 @@ import java.util.zip.ZipOutputStream;
  */
 public final class IkarisQolCommands {
 
-    private static final List<String> SUBCOMMANDS = List.of("backup", "cmdwhitelist", "doctor", "help", "host", "hotspots", "perf", "phases", "ping", "playit", "plugins", "reload", "report", "tune", "yaml");
+    private static final List<String> SUBCOMMANDS = List.of("about", "backup", "cmdwhitelist", "dimension", "doctor", "help", "host", "hotspots", "perf", "phases", "ping", "playit", "plugins", "reload", "report", "tune", "yaml");
     private static final List<String> HELP_SECTIONS = List.of("alerts", "display", "gameplay", "lag-guard", "logging", "network", "performance", "security", "server-yamls", "world-rules", "experimental-unsafe");
     private static final AtomicBoolean BACKUP_RUNNING = new AtomicBoolean(false);
     private static final DateTimeFormatter BACKUP_TS = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss");
@@ -44,10 +44,19 @@ public final class IkarisQolCommands {
                     sender.sendMessage(ChatColor.RED + "No permission.");
                     return true;
                 }
+                if (args.length > 0 && (args[0].equalsIgnoreCase("about") || args[0].equalsIgnoreCase("info") || args[0].equalsIgnoreCase("brand"))) {
+                    com.ikaris.core.IkarisIdentity.sendAboutCard(sender);
+                    return true;
+                }
+                if (args.length > 0 && (args[0].equalsIgnoreCase("dimension") || args[0].equalsIgnoreCase("dim"))) {
+                    com.ikaris.gameplay.IkarisDimensionManager.handleCommand(sender, args);
+                    return true;
+                }
                 if (args.length > 0 && args[0].equalsIgnoreCase("reload")) {
                     IkarisConfig.load();
+                    com.ikaris.gameplay.IkarisDimensionManager.loadFromServerProperties();
                     boolean profileChanged = com.ikaris.core.config.IkarisProfiles.applyIfNeeded();
-                    sender.sendMessage(ChatColor.GREEN + "Reloaded ikaris/ikaris.yml!"
+                    sender.sendMessage(ChatColor.GREEN + "Reloaded ikaris/ikaris.yml and server.properties dimension toggles!"
                             + (profileChanged ? ChatColor.YELLOW + " Profile YAML updated — restart once for every change to take effect." : ""));
                     return true;
                 }
@@ -191,6 +200,23 @@ public final class IkarisQolCommands {
                     String prefix = args[2].toLowerCase();
                     List<String> out = new ArrayList<>();
                     for (String act : List.of("off", "on")) {
+                        if (act.startsWith(prefix)) out.add(act);
+                    }
+                    return out;
+                }
+                if (args.length == 2 && (args[0].equalsIgnoreCase("dimension") || args[0].equalsIgnoreCase("dim"))) {
+                    String prefix = args[1].toLowerCase();
+                    List<String> out = new ArrayList<>();
+                    for (String act : List.of("end", "nether", "status")) {
+                        if (act.startsWith(prefix)) out.add(act);
+                    }
+                    return out;
+                }
+                if (args.length == 3 && (args[0].equalsIgnoreCase("dimension") || args[0].equalsIgnoreCase("dim"))
+                        && (args[1].equalsIgnoreCase("nether") || args[1].equalsIgnoreCase("end"))) {
+                    String prefix = args[2].toLowerCase();
+                    List<String> out = new ArrayList<>();
+                    for (String act : List.of("evacuate", "off", "on")) {
                         if (act.startsWith(prefix)) out.add(act);
                     }
                     return out;

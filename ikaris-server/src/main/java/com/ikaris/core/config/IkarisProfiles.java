@@ -32,7 +32,7 @@ public final class IkarisProfiles {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(IkarisProfiles.class);
     private static final Path MARKER = Path.of("ikaris", ".profile-applied");
-    private static final String PROFILE_REV = "v2";
+    private static final String PROFILE_REV = "v3";
     private static final double VANILLA_ITEM_MERGE_RADIUS = 0.5;
     private static final double VANILLA_EXP_MERGE_RADIUS = -1.0;
     private static final long GIB = 1024L * 1024L * 1024L;
@@ -84,17 +84,26 @@ public final class IkarisProfiles {
         String expectedMarker = markerValue(tier);
         if (expectedMarker.equals(applied)) return false;
 
-        // One-time safe upgrade from old unversioned profile markers: only revert the old
-        // aggressive merge-radius defaults so custom admin edits in other keys stay intact.
-        if (tier.id().equals(applied)) {
+        // One-time safe upgrades from earlier markers: only adjust targeted defaults
+        // so custom admin edits in every other key stay intact.
+        boolean fromV1 = tier.id().equals(applied);
+        boolean fromV2 = (tier.id() + ":v2").equals(applied);
+        if (fromV1 || fromV2) {
             File spigot = new File("spigot.yml");
-            if (!spigot.exists()) return false;
-            boolean migrated = migrateLegacyMergeRadius(spigot, tier);
-            writeMarker(expectedMarker);
-            if (migrated) {
+            File paperWorld = new File("config", "paper-world-defaults.yml");
+            if ((fromV1 && !spigot.exists()) || !paperWorld.exists()) return false;
+            boolean migrated = false;
+            if (fromV1 && migrateLegacyMergeRadius(spigot, tier)) {
+                migrated = true;
                 LOGGER.warn("Reset legacy IkarisMC merge-radius defaults in spigot.yml back to vanilla "
                         + "(item: 0.5, exp: -1). Restart once for it to take effect.");
             }
+            if (migrateV3PaperWorldDefaults(paperWorld, tier)) {
+                migrated = true;
+                LOGGER.info("Applied v3 Paper TPS/ping defaults to config/paper-world-defaults.yml "
+                        + "(prevent-moving-into-unloaded-chunks, max-entity-collisions, armor-stand collision lookups).");
+            }
+            writeMarker(expectedMarker);
             return migrated;
         }
 
@@ -185,9 +194,51 @@ public final class IkarisProfiles {
     private static Map<String, Object> paperWorldValues(Tier tier) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("environment.optimize-explosions", true);
+        // Prevents fast elytra/movement from forcing synchronous chunk loads & global ping/TPS stalls.
+        m.put("chunks.prevent-moving-into-unloaded-chunks", true);
         // Smaller autosave bursts remove the periodic tick spikes seen on slow disks / few cores.
         m.put("chunks.max-auto-save-chunks-per-tick", tier == Tier.LOW_END ? 6 : tier == Tier.BALANCED ? 12 : 24);
+        if (tier != Tier.HIGH_END) {
+            // Cuts O(n^2) crowding cost inside mob farms without changing maxEntityCramming.
+            m.put("collisions.max-entity-collisions", tier == Tier.LOW_END ? 2 : 4);
+            // Skips collision entity lookups for decorative armor stands.
+            m.put("entities.armor-stands.do-collision-entity-lookups", false);
+        }
         return m;
+    }
+
+    private static boolean migrateV3PaperWorldDefaults(File paperWorld, Tier tier) {
+        try {
+            YamlConfiguration cfg = YamlConfiguration.loadConfiguration(paperWorld);
+            boolean changed = false;
+            String preventKey = "chunks.prevent-moving-into-unloaded-chunks";
+            if (!cfg.contains(preventKey) || sameValue(cfg.get(preventKey), false)) {
+                cfg.set(preventKey, true);
+                changed = true;
+            }
+            if (tier != Tier.HIGH_END) {
+                String colKey = "collisions.max-entity-collisions";
+                if (!cfg.contains(colKey) || sameValue(cfg.get(colKey), 8)) {
+                    cfg.set(colKey, tier == Tier.LOW_END ? 2 : 4);
+                    changed = true;
+                }
+                String standKey = "entities.armor-stands.do-collision-entity-lookups";
+                if (!cfg.contains(standKey) || sameValue(cfg.get(standKey), true)) {
+                    cfg.set(standKey, false);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                Path target = paperWorld.toPath();
+                Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+                cfg.save(tmp.toFile());
+                moveAtomically(tmp, target);
+            }
+            return changed;
+        } catch (IOException | RuntimeException ex) {
+            LOGGER.warn("Could not apply v3 Paper defaults to {}: {}", paperWorld.getPath(), ex.getMessage());
+            return false;
+        }
     }
 
     /** config/paper-global.yml */

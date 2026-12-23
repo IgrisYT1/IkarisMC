@@ -54,6 +54,9 @@ public final class IkarisGuiTheme {
     private static final Color TEXT_PRIMARY = new Color(0xE2, 0xE8, 0xF0);
     private static final Color TEXT_MUTED = new Color(0x94, 0xA3, 0xB8);
     private static final Color ACCENT_CYAN = new Color(0x2D, 0xD4, 0xBF);
+    private static final Color STATUS_GOOD = new Color(0x34, 0xD3, 0x99);
+    private static final Color STATUS_WARN = new Color(0xFB, 0xBF, 0x24);
+    private static final Color STATUS_BAD = new Color(0xF8, 0x71, 0x71);
     private static final Color BORDER_SUBTLE = new Color(0x2A, 0x30, 0x45);
 
     private IkarisGuiTheme() {}
@@ -63,7 +66,7 @@ public final class IkarisGuiTheme {
         SwingUtilities.invokeLater(() -> {
             try {
                 IkarisBrand.verifyIntegrity();
-                frame.setTitle("Ikaris Minecraft Server");
+                frame.setTitle("IkarisMC " + IkarisBrand.VERSION + " — " + IkarisBrand.madeBy());
                 BufferedImage logo = loadLogo();
                 if (logo != null) {
                     frame.setIconImage(logo);
@@ -73,7 +76,7 @@ public final class IkarisGuiTheme {
                 if (cp.getLayout() instanceof BorderLayout bl) {
                     Component north = bl.getLayoutComponent(BorderLayout.NORTH);
                     if (north != null) cp.remove(north);
-                    cp.add(buildHeader(logo), BorderLayout.NORTH);
+                    cp.add(buildHeader(frame, logo), BorderLayout.NORTH);
                 }
                 styleTree(cp);
                 frame.revalidate();
@@ -90,34 +93,38 @@ public final class IkarisGuiTheme {
         }
     }
 
-    private static JPanel buildHeader(BufferedImage logo) {
-        JPanel header = new JPanel(new BorderLayout(12, 0));
+    private static JPanel buildHeader(JFrame frame, BufferedImage logo) {
+        JPanel header = new JPanel(new BorderLayout(12, 6));
         header.setBackground(BG_PANEL);
+        // Thin top accent bar for unmistakable IkarisMC visual identity
         header.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER_SUBTLE),
-                BorderFactory.createEmptyBorder(10, 14, 10, 14)
+                BorderFactory.createMatteBorder(2, 0, 0, 0, ACCENT_CYAN),
+                BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER_SUBTLE),
+                        BorderFactory.createEmptyBorder(10, 14, 8, 14)
+                )
         ));
 
         JPanel left = new JPanel(new BorderLayout(10, 0));
         left.setOpaque(false);
         if (logo != null) {
-            Image scaled = logo.getScaledInstance(32, 32, Image.SCALE_SMOOTH);
+            Image scaled = logo.getScaledInstance(34, 34, Image.SCALE_SMOOTH);
             left.add(new JLabel(new ImageIcon(scaled)), BorderLayout.WEST);
         }
 
         JPanel titles = new JPanel(new BorderLayout());
         titles.setOpaque(false);
-        JLabel title = new JLabel("Ikaris Minecraft Server");
+        JLabel title = new JLabel("IkarisMC Server Console");
         title.setForeground(TEXT_PRIMARY);
         title.setFont(new Font("SansSerif", Font.BOLD, 15));
-        JLabel sub = new JLabel(IkarisBrand.SERVER_BRAND + " " + IkarisBrand.VERSION);
+        JLabel sub = new JLabel("v" + IkarisBrand.VERSION + "  •  Paper/Leaf 26.3 API  •  " + IkarisBrand.madeBy());
         sub.setForeground(TEXT_MUTED);
         sub.setFont(new Font("SansSerif", Font.PLAIN, 11));
         titles.add(title, BorderLayout.NORTH);
         titles.add(sub, BorderLayout.SOUTH);
         left.add(titles, BorderLayout.CENTER);
 
-        JLabel link = new JLabel(IkarisBrand.creator(), SwingConstants.RIGHT);
+        JLabel link = new JLabel(IkarisBrand.creator() + " \u2197", SwingConstants.RIGHT);
         link.setForeground(ACCENT_CYAN);
         link.setFont(new Font("SansSerif", Font.BOLD, 12));
         link.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -132,9 +139,79 @@ public final class IkarisGuiTheme {
             }
         });
 
-        header.add(left, BorderLayout.WEST);
-        header.add(link, BorderLayout.EAST);
+        JPanel topRow = new JPanel(new BorderLayout(12, 0));
+        topRow.setOpaque(false);
+        topRow.add(left, BorderLayout.WEST);
+        topRow.add(link, BorderLayout.EAST);
+
+        // Live read-only telemetry pill strip (updates every 2s from cached snapshots)
+        JPanel pills = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 6, 0));
+        pills.setOpaque(false);
+        JLabel tpsPill = makePill("TPS --");
+        JLabel msptPill = makePill("MSPT --");
+        JLabel smoothPill = makePill("Smooth --/100");
+        JLabel heapPill = makePill("Heap --%");
+        JLabel playersPill = makePill("Players 0");
+        pills.add(tpsPill);
+        pills.add(msptPill);
+        pills.add(smoothPill);
+        pills.add(heapPill);
+        pills.add(playersPill);
+
+        javax.swing.Timer timer = new javax.swing.Timer(2000, e -> updateTelemetryPills(
+                tpsPill, msptPill, smoothPill, heapPill, playersPill));
+        timer.setInitialDelay(1000);
+        timer.start();
+        frame.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosing(java.awt.event.WindowEvent e) { timer.stop(); }
+            @Override public void windowClosed(java.awt.event.WindowEvent e) { timer.stop(); }
+        });
+
+        header.add(topRow, BorderLayout.CENTER);
+        header.add(pills, BorderLayout.SOUTH);
         return header;
+    }
+
+    private static JLabel makePill(String text) {
+        JLabel pill = new JLabel(text);
+        pill.setOpaque(true);
+        pill.setBackground(BG_INPUT);
+        pill.setForeground(TEXT_PRIMARY);
+        pill.setFont(new Font("SansSerif", Font.BOLD, 11));
+        pill.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(BORDER_SUBTLE),
+                BorderFactory.createEmptyBorder(2, 8, 2, 8)
+        ));
+        return pill;
+    }
+
+    private static void updateTelemetryPills(JLabel tpsPill, JLabel msptPill, JLabel smoothPill, JLabel heapPill, JLabel playersPill) {
+        try {
+            Runtime rt = Runtime.getRuntime();
+            long usedMb = Math.max(0L, (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L));
+            long maxMb = Math.max(1L, rt.maxMemory() / (1024L * 1024L));
+            long pct = Math.min(100L, Math.round((usedMb * 100.0) / maxMb));
+            heapPill.setText("Heap " + pct + "% (" + usedMb + " MB)");
+            heapPill.setForeground(pct >= 88 ? STATUS_BAD : (pct >= 72 ? STATUS_WARN : TEXT_PRIMARY));
+        } catch (Throwable ignored) {}
+        try {
+            var snap = com.ikaris.core.concurrent.IkarisTickProfiler.cached();
+            int smooth = snap.smoothnessScore();
+            smoothPill.setText("Smooth " + smooth + "/100");
+            smoothPill.setForeground(smooth >= 85 ? STATUS_GOOD : (smooth >= 60 ? STATUS_WARN : STATUS_BAD));
+        } catch (Throwable ignored) {}
+        try {
+            if (org.bukkit.Bukkit.getServer() == null) return;
+            double[] tps = org.bukkit.Bukkit.getTPS();
+            double curTps = tps.length > 0 ? Math.min(20.0, tps[0]) : 20.0;
+            double mspt = org.bukkit.Bukkit.getAverageTickTime();
+            int online = org.bukkit.Bukkit.getOnlinePlayers().size();
+            tpsPill.setText(String.format("TPS %.1f", curTps));
+            tpsPill.setForeground(curTps >= 19.0 ? STATUS_GOOD : (curTps >= 16.0 ? STATUS_WARN : STATUS_BAD));
+            msptPill.setText(String.format("MSPT %.1fms", mspt));
+            msptPill.setForeground(mspt <= 35.0 ? STATUS_GOOD : (mspt <= 48.0 ? STATUS_WARN : STATUS_BAD));
+            playersPill.setText("Players " + online);
+        } catch (Throwable ignored) {}
     }
 
     private static void styleTree(Component c) {

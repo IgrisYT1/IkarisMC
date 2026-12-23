@@ -106,13 +106,26 @@ try {
         Write-Host "  -> Patched CraftServer.java ($($_.FullName))"
     }
 
-    # DedicatedServerProperties.java: default spawn-protection to 0
+    # DedicatedServerProperties.java: default spawn-protection to 0 + IkarisMC default MOTD
     Get-ChildItem -Path $srcRoots -Recurse -Filter "DedicatedServerProperties.java" | ForEach-Object {
         $t = [System.IO.File]::ReadAllText($_.FullName)
         $tNew = [regex]::Replace($t, '("spawn-protection"\s*,\s*)16\b', '${1}0')
+        $tNew = [regex]::Replace($tNew, '("motd"\s*,\s*)"A Minecraft Server"', '${1}com.ikaris.core.IkarisIdentity.DEFAULT_MOTD')
         if ($tNew -ne $t) {
             [System.IO.File]::WriteAllText($_.FullName, $tNew, $utf8NoBom)
-            Write-Host "  -> Patched DedicatedServerProperties.java (spawn-protection default = 0)"
+            Write-Host "  -> Patched DedicatedServerProperties.java (spawn-protection=0, default MOTD=IkarisMC)"
+        }
+    }
+
+    # SystemReport.java: add IkarisMC crash diagnostics block
+    Get-ChildItem -Path $srcRoots -Recurse -Filter "SystemReport.java" | ForEach-Object {
+        $t = [System.IO.File]::ReadAllText($_.FullName)
+        if ($t -notmatch "IkarisIdentity::crashReportDetails") {
+            $tNew = [regex]::Replace($t, '(public\s+SystemReport\s*\(\s*\)\s*\{)', "`$1`n        this.setDetail(`"IkarisMC`", com.ikaris.core.IkarisIdentity::crashReportDetails);", 1)
+            if ($tNew -ne $t) {
+                [System.IO.File]::WriteAllText($_.FullName, $tNew, $utf8NoBom)
+                Write-Host "  -> Patched SystemReport.java with IkarisMC crash diagnostics."
+            }
         }
     }
 
@@ -138,7 +151,7 @@ try {
         if ($t -notmatch "IkarisServerHooks\.onServerShutdown") {
             $t = [regex]::Replace($t, '((?:public|protected)\s+void\s+stopServer\s*\([^)]*\)[^{]*\{)', "`$1`n        com.ikaris.core.IkarisServerHooks.onServerShutdown();", 1)
         }
-        $t = [regex]::Replace($t, '(public\s+String\s+getServerModName\s*\(\s*\)\s*\{[^}]*return\s+)[^;]+;', "`$1`"IkarisMC`";", 1)
+        $t = [regex]::Replace($t, '(public\s+String\s+getServerModName\s*\(\s*\)\s*\{[^}]*return\s+)[^;]+;', "`$1com.ikaris.core.IkarisIdentity.f3Brand();", 1)
         [System.IO.File]::WriteAllText($_.FullName, $t, $utf8NoBom)
         Write-Host "  -> Patched MinecraftServer.java"
     }
@@ -167,6 +180,21 @@ try {
                 $s = $s.Substring(0, $m.Index) + $wrap + $s.Substring($m.Index + $m.Length)
                 [System.IO.File]::WriteAllText($_.FullName, $s, $utf8NoBom)
                 Write-Host "  -> Patched ServerLevel#tickNonPassenger with IkarisNmsHooks.onEntityTypeTickNanos."
+            }
+        }
+    }
+
+    # PlayerChunkSender.java: live anti-bufferbloat chunk-batch pacing (zero packet reordering)
+    Get-ChildItem -Path $srcRoots -Recurse -Filter "PlayerChunkSender.java" | ForEach-Object {
+        $p = [System.IO.File]::ReadAllText($_.FullName)
+        if ($p -notmatch "onChunkBatchReceivedByClient0" -and $p -notmatch "IkarisChunkPacer\.paceBatchSize") {
+            $m = [regex]::Match($p, '([ \t]*)(public\s+void\s+onChunkBatchReceivedByClient\s*\(\s*(?:final\s+)?float\s+(\w+)\s*\)\s*\{)')
+            if ($m.Success) {
+                $ind = $m.Groups[1].Value; $sig = $m.Groups[2].Value; $param = $m.Groups[3].Value
+                $wrap = "$ind$sig`n$ind    this.onChunkBatchReceivedByClient0(com.ikaris.core.network.IkarisChunkPacer.paceBatchSize($param));`n$ind}`n`n$ind" + "private void onChunkBatchReceivedByClient0(final float $param) {"
+                $p = $p.Substring(0, $m.Index) + $wrap + $p.Substring($m.Index + $m.Length)
+                [System.IO.File]::WriteAllText($_.FullName, $p, $utf8NoBom)
+                Write-Host "  -> Patched PlayerChunkSender#onChunkBatchReceivedByClient with IkarisChunkPacer.paceBatchSize."
             }
         }
     }

@@ -86,6 +86,11 @@ public final class IkarisServerHooks implements Listener {
             return;
         }
         try {
+            // Sync server.properties <-> bukkit.yml before CraftServer loads dimensions.
+            com.ikaris.gameplay.IkarisDimensionManager.loadFromServerProperties();
+        } catch (Throwable ignored) {
+        }
+        try {
             Object commandMap = craftServer.getClass().getMethod("getCommandMap").invoke(craftServer);
             if (commandMap instanceof org.bukkit.command.CommandMap map) {
                 registerCommands(map);
@@ -117,6 +122,7 @@ public final class IkarisServerHooks implements Listener {
         IkarisBrand.verifyIntegrity();
         com.ikaris.core.concurrent.IkarisPluginProfiler.captureMainThread(Thread.currentThread());
         IkarisConfig.load();
+        com.ikaris.gameplay.IkarisDimensionManager.loadFromServerProperties();
         IkarisProfiles.applyIfNeeded();
         IkarisAuditLogger.initLogFiles();
         IkarisExecutors.init();
@@ -216,6 +222,7 @@ public final class IkarisServerHooks implements Listener {
         IkarisAuditLogger.register(plugin);
         IkarisLagGuard.register(plugin);
         IkarisGameplayManager.register(plugin);
+        com.ikaris.gameplay.IkarisDimensionManager.register(plugin);
         IkarisNetworkManager.register(plugin);
         IkarisAntiCheatBridge.register(plugin);
         IkarisSecurityMonitor.register(plugin);
@@ -450,7 +457,12 @@ public final class IkarisServerHooks implements Listener {
 
     private static int highPingStreak = 0;
 
+    public static long uptimeMs() {
+        return Math.max(0L, System.currentTimeMillis() - START_MS);
+    }
+
     public static void onServerShutdown() {
+        IkarisIdentity.printShutdownBanner();
         highPingStreak = 0;
         try {
             IkarisAdaptiveScaler.shutdown(); // never leave a temporarily lowered mob cap behind
@@ -466,6 +478,7 @@ public final class IkarisServerHooks implements Listener {
         IkarisWatchdog.stop();
         IkarisEntityManager.clear();
         IkarisLagGuard.clear();
+        com.ikaris.gameplay.IkarisDimensionManager.clear();
         com.ikaris.core.concurrent.IkarisEntityTimings.clear();
         com.ikaris.core.concurrent.IkarisEntityBudget.reset();
         com.ikaris.core.concurrent.IkarisTickProfiler.reset();

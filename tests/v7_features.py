@@ -49,8 +49,12 @@ assert 'VANILLA_ITEM_MERGE_RADIUS = 0.5' in profiles_src, 'IkarisProfiles must k
 assert 'm.put(d + "merge-radius.item", VANILLA_ITEM_MERGE_RADIUS)' in profiles_src
 assert 'm.put(d + "merge-radius.exp"' not in profiles_src, 'IkarisProfiles must not override vanilla exp merge radius'
 assert 'migrateLegacyMergeRadius' in profiles_src, 'IkarisProfiles must safely migrate legacy aggressive merge-radius values'
+assert 'chunks.prevent-moving-into-unloaded-chunks' in profiles_src, 'IkarisProfiles must prevent moving into unloaded chunks'
+assert 'collisions.max-entity-collisions' in profiles_src, 'IkarisProfiles must cap mob farm entity collisions'
+assert 'entities.armor-stands.do-collision-entity-lookups' in profiles_src, 'IkarisProfiles must skip decorative armor stand collision lookups'
 assert 'Headless Boot Smoke Test' in ci_src, 'CI must include headless boot smoke test'
 assert 'tickNonPassenger0' in ci_src and 'tickNonPassenger0' in ps_src, 'both CI and setup-ikaris.ps1 must wrap tickNonPassenger'
+assert 'onChunkBatchReceivedByClient0' in ci_src and 'onChunkBatchReceivedByClient0' in ps_src, 'both CI and setup-ikaris.ps1 must wrap PlayerChunkSender#onChunkBatchReceivedByClient'
 assert (root / 'docs/PLUGIN-COMPATIBILITY.md').is_file(), 'docs/PLUGIN-COMPATIBILITY.md missing'
 assert (root / 'docs/LOCAL-HOSTING-GUIDE.md').is_file(), 'docs/LOCAL-HOSTING-GUIDE.md missing'
 
@@ -196,8 +200,8 @@ public class CheckV7 {
         old.set("custom.keep-me", "yes");
         var res = IkarisConfigMigrator.migrate(old, IkarisConfigMigrator.CURRENT_VERSION);
         ok(res.migrated(), "migration ran");
-        ok(res.fromVersion() == 1 && res.toVersion() == 8, "v1 -> v8");
-        ok(Integer.valueOf(8).equals(old.get("config-version")), "config-version stamped to 8");
+        ok(res.fromVersion() == 1 && res.toVersion() == 9, "v1 -> v9");
+        ok(Integer.valueOf(9).equals(old.get("config-version")), "config-version stamped to 9");
         ok(Boolean.FALSE.equals(old.get("display.tab-ping-indicator")), "tab-ping-indicator migrated");
         ok(!old.contains("gameplay.tab-ping-indicator"), "old tab-ping-indicator removed");
         ok(Boolean.FALSE.equals(old.get("security.cmd-whitelist-enabled")), "cmd-whitelist migrated");
@@ -222,6 +226,13 @@ public class CheckV7 {
         ok(IkarisChunkPacer.computePacingPercent(false, 5.0, 48.0) == 60, "high mspt reduces to 60%");
         IkarisChunkPacer.update(55.0, true, 10.0, 20.0);
         ok(IkarisChunkPacer.isPacingActive() && IkarisChunkPacer.effectiveSendRate() < 40.0, "live pacing active");
+        ok(Math.abs(IkarisChunkPacer.paceBatchSize(20.0F) - 13.0F) < 0.01F, "burst scales batch size to 65%");
+        ok(IkarisChunkPacer.paceBatchSize(1.2F) == 1.0F, "batch size floors at 1.0");
+        IkarisChunkPacer.setPacingEnabled(false);
+        ok(IkarisChunkPacer.paceBatchSize(20.0F) == 20.0F, "bypassed when pacing disabled");
+        IkarisChunkPacer.setPacingEnabled(true);
+        IkarisChunkPacer.update(55.0, false, 5.0, 15.0);
+        ok(IkarisChunkPacer.paceBatchSize(20.0F) == 20.0F, "unchanged when healthy");
 
         // 3. IkarisPluginProfiler: prefix extraction & stack attribution
         IkarisPluginProfiler.reset();
@@ -296,3 +307,144 @@ public class CheckV7 {
     sources = [str(f) for f in p.rglob('*.java')]
     subprocess.run(['javac', '-Xlint:deprecation,unchecked', '-d', str(p / 'out'), *sources], check=True)
     subprocess.run(['java', '-ea', '-cp', str(p / 'out'), 'com.ikaris.CheckV7'], check=True)
+
+# ---- IkarisDimensionManager behavioral test ------------------------------------------------------
+dim_src = (srv / 'gameplay/IkarisDimensionManager.java').read_text(encoding='utf-8')
+assert 'IkarisDimensionManager.loadFromServerProperties()' in hooks_src, 'must load server.properties dimension toggles on boot'
+assert 'IkarisDimensionManager.register(plugin)' in hooks_src, 'must register dimension listener'
+assert 'IkarisDimensionManager.handleCommand' in (srv / 'command/IkarisQolCommands.java').read_text(encoding='utf-8')
+assert 'ikaris dimension' in ci_src, 'CI smoke test must exercise ikaris dimension'
+
+with TemporaryDirectory() as dd:
+    dp = Path(dd)
+    for rel in [
+        'com/ikaris/gameplay', 'org/bukkit/command', 'org/bukkit/entity',
+        'org/bukkit/event/entity', 'org/bukkit/event/player', 'org/bukkit/plugin', 'org/slf4j'
+    ]:
+        (dp / rel).mkdir(parents=True, exist_ok=True)
+    (dp / 'com/ikaris/gameplay/IkarisDimensionManager.java').write_text(dim_src, encoding='utf-8')
+    (dp / 'org/slf4j/Logger.java').write_text('package org.slf4j; public interface Logger { void info(String s, Object... a); void warn(String s, Object... a); }')
+    (dp / 'org/slf4j/LoggerFactory.java').write_text('package org.slf4j; public final class LoggerFactory { public static Logger getLogger(Class<?> c) { return new Logger() { public void info(String s, Object... a) {} public void warn(String s, Object... a) {} }; } }')
+    (dp / 'org/bukkit/ChatColor.java').write_text('package org.bukkit; public enum ChatColor { AQUA, GREEN, RED, GRAY, YELLOW, DARK_GRAY; }')
+    (dp / 'org/bukkit/Location.java').write_text('package org.bukkit; public class Location { public World getWorld() { return null; } }')
+    (dp / 'org/bukkit/World.java').write_text('package org.bukkit; public interface World { enum Environment { NORMAL, NETHER, THE_END } Environment getEnvironment(); Location getSpawnLocation(); }')
+    (dp / 'org/bukkit/entity/Player.java').write_text('package org.bukkit.entity; import java.util.UUID; import org.bukkit.*; public interface Player { UUID getUniqueId(); boolean isOnline(); World getWorld(); void teleport(Location l); void sendMessage(String s); }')
+    (dp / 'org/bukkit/command/CommandSender.java').write_text('package org.bukkit.command; public interface CommandSender { void sendMessage(String s); }')
+    (dp / 'org/bukkit/plugin/Plugin.java').write_text('package org.bukkit.plugin; public interface Plugin {}')
+    (dp / 'org/bukkit/plugin/PluginManager.java').write_text('package org.bukkit.plugin; import org.bukkit.event.Listener; public interface PluginManager { void registerEvents(Listener l, Plugin p); }')
+    (dp / 'org/bukkit/Bukkit.java').write_text('package org.bukkit; import java.util.*; import org.bukkit.entity.Player; import org.bukkit.plugin.PluginManager; public final class Bukkit { public static PluginManager getPluginManager() { return null; } public static List<World> getWorlds() { return List.of(); } public static Collection<Player> getOnlinePlayers() { return List.of(); } }')
+    (dp / 'org/bukkit/event/Listener.java').write_text('package org.bukkit.event; public interface Listener {}')
+    (dp / 'org/bukkit/event/EventPriority.java').write_text('package org.bukkit.event; public enum EventPriority { HIGHEST, MONITOR }')
+    (dp / 'org/bukkit/event/EventHandler.java').write_text('package org.bukkit.event; import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) public @interface EventHandler { EventPriority priority() default EventPriority.HIGHEST; boolean ignoreCancelled() default false; }')
+    (dp / 'org/bukkit/event/entity/EntityPortalEvent.java').write_text('package org.bukkit.event.entity; import org.bukkit.Location; public class EntityPortalEvent { public Location getTo() { return null; } public void setCancelled(boolean b) {} }')
+    (dp / 'org/bukkit/event/player/PlayerPortalEvent.java').write_text('package org.bukkit.event.player; import org.bukkit.Location; import org.bukkit.entity.Player; public class PlayerPortalEvent { public Player getPlayer() { return null; } public Location getTo() { return null; } public void setCancelled(boolean b) {} }')
+    (dp / 'org/bukkit/event/player/PlayerQuitEvent.java').write_text('package org.bukkit.event.player; import org.bukkit.entity.Player; public class PlayerQuitEvent { public Player getPlayer() { return null; } }')
+    (dp / 'org/bukkit/event/player/PlayerTeleportEvent.java').write_text('package org.bukkit.event.player; import org.bukkit.Location; import org.bukkit.entity.Player; public class PlayerTeleportEvent { public Player getPlayer() { return null; } public Location getFrom() { return null; } public Location getTo() { return null; } public void setCancelled(boolean b) {} }')
+    (dp / 'DimCheck.java').write_text('''
+import com.ikaris.gameplay.IkarisDimensionManager;
+import org.bukkit.World;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+public class DimCheck {
+    static void ok(boolean c, String m) { if (!c) throw new AssertionError(m); }
+    public static void main(String[] args) throws Exception {
+        Path f = Path.of("server.properties");
+        Files.writeString(f, "# My Header\\r\\nmotd=Hello\\r\\nserver-port=25565\\r\\n", StandardCharsets.UTF_8);
+        IkarisDimensionManager.loadFrom(f);
+        String after = Files.readString(f, StandardCharsets.UTF_8);
+        ok(after.contains("# My Header\\r\\n"), "preserved comment and CRLF");
+        ok(after.contains("allow-nether=true\\r\\n"), "added allow-nether=true");
+        ok(after.contains("allow-end=true\\r\\n"), "added allow-end=true");
+        ok(IkarisDimensionManager.allowNether() && IkarisDimensionManager.allowEnd(), "defaults enabled");
+        ok(!IkarisDimensionManager.isBlocked(World.Environment.NORMAL), "overworld never blocked");
+
+        IkarisDimensionManager.setEnabled(f, World.Environment.THE_END, false);
+        ok(!IkarisDimensionManager.allowEnd() && IkarisDimensionManager.isBlocked(World.Environment.THE_END), "end blocked live");
+        ok(Files.readString(f).contains("allow-end=false\\r\\n"), "persisted allow-end=false with CRLF");
+
+        IkarisDimensionManager.setEnabled(f, World.Environment.NETHER, false);
+        ok(IkarisDimensionManager.isBlocked(World.Environment.NETHER), "nether blocked live");
+        IkarisDimensionManager.loadFrom(f);
+        ok(!IkarisDimensionManager.allowNether() && !IkarisDimensionManager.allowEnd(), "reloaded false values");
+
+        IkarisDimensionManager.setEnabled(f, World.Environment.NETHER, true);
+        ok(!IkarisDimensionManager.isBlocked(World.Environment.NETHER), "nether re-enabled live");
+        ok(Files.readString(f).contains("motd=Hello\\r\\n"), "other keys untouched");
+
+        // Two-way sync: server.properties <-> bukkit.yml
+        Path b = Path.of("bukkit.yml");
+        Files.writeString(f, "motd=Hi\\nallow-nether=true\\nallow-end=false\\n", StandardCharsets.UTF_8);
+        Files.writeString(b, "settings:\\n  allow-end: true # keep comment\\n  warn-on-overload: true\\nspawn-limits:\\n  monsters: 70\\n", StandardCharsets.UTF_8);
+        Files.setLastModifiedTime(b, java.nio.file.attribute.FileTime.fromMillis(1000L));
+        Files.setLastModifiedTime(f, java.nio.file.attribute.FileTime.fromMillis(5000L));
+        IkarisDimensionManager.syncFromFiles(f, b);
+        ok(!IkarisDimensionManager.allowEnd(), "newer server.properties wins -> end OFF");
+        String bAfter = Files.readString(b, StandardCharsets.UTF_8);
+        ok(bAfter.contains("  allow-end: false # keep comment"), "bukkit.yml synced & inline comment preserved: " + bAfter);
+        ok(bAfter.contains("monsters: 70"), "other bukkit.yml sections preserved");
+
+        // Now edit bukkit.yml more recently -> must sync back to server.properties
+        Files.writeString(b, "settings:\\n  allow-end: true # keep comment\\n  warn-on-overload: true\\nspawn-limits:\\n  monsters: 70\\n", StandardCharsets.UTF_8);
+        Files.setLastModifiedTime(b, java.nio.file.attribute.FileTime.fromMillis(9000L));
+        IkarisDimensionManager.syncFromFiles(f, b);
+        ok(IkarisDimensionManager.allowEnd(), "newer bukkit.yml wins -> end ON");
+        ok(Files.readString(f, StandardCharsets.UTF_8).contains("allow-end=true"), "server.properties synced from bukkit.yml");
+
+        // In-game / console toggle updates BOTH files atomically
+        IkarisDimensionManager.setEnabled(f, b, World.Environment.THE_END, false);
+        ok(!IkarisDimensionManager.allowEnd(), "end toggled OFF live");
+        ok(Files.readString(f, StandardCharsets.UTF_8).contains("allow-end=false"), "command updated server.properties");
+        ok(Files.readString(b, StandardCharsets.UTF_8).contains("allow-end: false"), "command updated bukkit.yml");
+
+        System.out.println("Dimension manager checks passed");
+    }
+}
+''')
+    dfiles = [str(x) for x in dp.rglob('*.java')]
+    subprocess.run(['javac', *dfiles], cwd=dp, check=True)
+    subprocess.run(['java', '-ea', 'DimCheck'], cwd=dp, check=True)
+
+# ---- IkarisArmorStandPoses behavioral & contract test ---------------------------------------------
+pose_src = (srv / 'gameplay/IkarisArmorStandPoses.java').read_text(encoding='utf-8')
+gp_src = (srv / 'gameplay/IkarisGameplayManager.java').read_text(encoding='utf-8')
+assert 'PlayerInteractAtEntityEvent' in gp_src and 'isMarker()' in gp_src, 'must use PlayerInteractAtEntityEvent and skip marker stands'
+assert 'IkarisArmorStandPoses.cyclePose' in gp_src, 'must call cyclePose on Sneak + Right-Click'
+assert 'gameplay.armor-stand-poses' in cfg_src, 'must expose gameplay.armor-stand-poses config key'
+assert 'IkarisArmorStandPoses.POSES' in pose_src or 'public static final Pose[] POSES' in pose_src
+with TemporaryDirectory() as ad:
+    ap = Path(ad)
+    for rel in ['com/ikaris/gameplay', 'com/ikaris/core/config', 'net/md_5/bungee/api/chat', 'org/bukkit/entity', 'org/bukkit/persistence', 'org/bukkit/util']:
+        (ap / rel).mkdir(parents=True, exist_ok=True)
+    (ap / 'com/ikaris/gameplay/IkarisArmorStandPoses.java').write_text(pose_src, encoding='utf-8')
+    (ap / 'com/ikaris/core/config/IkarisConfig.java').write_text('package com.ikaris.core.config; public final class IkarisConfig { public static boolean armorStandArms() { return true; } }')
+    (ap / 'net/md_5/bungee/api/ChatMessageType.java').write_text('package net.md_5.bungee.api; public enum ChatMessageType { ACTION_BAR }')
+    (ap / 'net/md_5/bungee/api/chat/BaseComponent.java').write_text('package net.md_5.bungee.api.chat; public class BaseComponent {}')
+    (ap / 'net/md_5/bungee/api/chat/TextComponent.java').write_text('package net.md_5.bungee.api.chat; public class TextComponent extends BaseComponent { public TextComponent(String s) {} }')
+    (ap / 'org/bukkit/ChatColor.java').write_text('package org.bukkit; public enum ChatColor { AQUA, WHITE, GRAY; }')
+    (ap / 'org/bukkit/NamespacedKey.java').write_text('package org.bukkit; public class NamespacedKey { public NamespacedKey(String a, String b) {} }')
+    (ap / 'org/bukkit/util/EulerAngle.java').write_text('package org.bukkit.util; public class EulerAngle { public final double x,y,z; public EulerAngle(double x,double y,double z){this.x=x;this.y=y;this.z=z;} }')
+    (ap / 'org/bukkit/persistence/PersistentDataType.java').write_text('package org.bukkit.persistence; public interface PersistentDataType<T,Z> { PersistentDataType<Integer,Integer> INTEGER = new PersistentDataType<>(){}; }')
+    (ap / 'org/bukkit/persistence/PersistentDataContainer.java').write_text('package org.bukkit.persistence; import org.bukkit.NamespacedKey; public interface PersistentDataContainer { <T,Z> Z get(NamespacedKey k, PersistentDataType<T,Z> t); <T,Z> void set(NamespacedKey k, PersistentDataType<T,Z> t, Z v); }')
+    (ap / 'org/bukkit/entity/Player.java').write_text('package org.bukkit.entity; import net.md_5.bungee.api.ChatMessageType; import net.md_5.bungee.api.chat.BaseComponent; public interface Player { interface Spigot { void sendMessage(ChatMessageType t, BaseComponent c); } Spigot spigot(); }')
+    (ap / 'org/bukkit/entity/ArmorStand.java').write_text('package org.bukkit.entity; import org.bukkit.persistence.PersistentDataContainer; import org.bukkit.util.EulerAngle; public interface ArmorStand { void setArms(boolean a); PersistentDataContainer getPersistentDataContainer(); void setHeadPose(EulerAngle a); void setBodyPose(EulerAngle a); void setLeftArmPose(EulerAngle a); void setRightArmPose(EulerAngle a); void setLeftLegPose(EulerAngle a); void setRightLegPose(EulerAngle a); }')
+    (ap / 'PoseCheck.java').write_text('''
+import com.ikaris.gameplay.IkarisArmorStandPoses;
+import java.util.*;
+public class PoseCheck {
+    static void ok(boolean c, String m) { if (!c) throw new AssertionError(m); }
+    public static void main(String[] args) {
+        ok(IkarisArmorStandPoses.POSES.length == 13, "expected 13 Bedrock poses");
+        Set<String> names = new HashSet<>();
+        for (var p : IkarisArmorStandPoses.POSES) ok(names.add(p.name()), "duplicate pose: " + p.name());
+        ok(IkarisArmorStandPoses.nextPoseIndex(0) == 1, "0 -> 1");
+        ok(IkarisArmorStandPoses.nextPoseIndex(12) == 0, "12 -> 0 wraparound");
+        ok(IkarisArmorStandPoses.nextPoseIndex(-1) == 1, "invalid -> 1");
+        System.out.println("Bedrock armor stand poses passed");
+    }
+}
+''')
+    afiles = [str(x) for x in ap.rglob('*.java')]
+    subprocess.run(['javac', *afiles], cwd=ap, check=True)
+    subprocess.run(['java', '-ea', 'PoseCheck'], cwd=ap, check=True)
+
+

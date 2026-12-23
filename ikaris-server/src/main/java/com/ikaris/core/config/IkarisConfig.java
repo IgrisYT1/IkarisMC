@@ -47,6 +47,7 @@ public final class IkarisConfig {
     // Gameplay & QoL (A-Z)
     private static volatile boolean anvilColorCodes = true;
     private static volatile boolean armorStandArms = true;
+    private static volatile boolean armorStandPoses = true;
     private static volatile boolean bedClickResetsPhantoms = false;
     private static volatile boolean coloredSigns = true;
     private static volatile boolean deathCoordsMessage = true;
@@ -191,6 +192,7 @@ public final class IkarisConfig {
         // 2. Gameplay & QoL (A-Z)
         cfg.addDefault("gameplay.anvil-color-codes", true);
         cfg.addDefault("gameplay.armor-stand-arms", true);
+        cfg.addDefault("gameplay.armor-stand-poses", true);
         cfg.addDefault("gameplay.bed-click-resets-phantoms", false);
         cfg.addDefault("gameplay.colored-signs", true);
         cfg.addDefault("gameplay.death-coords-message", true);
@@ -328,6 +330,7 @@ public final class IkarisConfig {
         // Load Gameplay
         anvilColorCodes = cfg.getBoolean("gameplay.anvil-color-codes", true);
         armorStandArms = cfg.getBoolean("gameplay.armor-stand-arms", true);
+        armorStandPoses = cfg.getBoolean("gameplay.armor-stand-poses", true);
         bedClickResetsPhantoms = cfg.getBoolean("gameplay.bed-click-resets-phantoms", false);
         coloredSigns = cfg.getBoolean("gameplay.colored-signs", true);
         deathCoordsMessage = cfg.getBoolean("gameplay.death-coords-message", true);
@@ -554,6 +557,7 @@ public final class IkarisConfig {
                 "=========================================================="));
         cfg.setComments("gameplay.anvil-color-codes", List.of("Translates & color codes when renaming items in an anvil."));
         cfg.setComments("gameplay.armor-stand-arms", List.of("Newly placed armor stands spawn with arms enabled."));
+        cfg.setComments("gameplay.armor-stand-poses", List.of("Bedrock-style posable armor stands: Sneak + Right-Click to cycle all 13 Bedrock poses."));
         cfg.setComments("gameplay.bed-click-resets-phantoms", List.of("Right-clicking a bed in the Overworld resets phantom insomnia timer without sleeping."));
         cfg.setComments("gameplay.colored-signs", List.of("Translates & color codes on signs."));
         cfg.setComments("gameplay.death-coords-message", List.of("Privately whispers exact X, Y, Z & dimension to players when they die."));
@@ -723,6 +727,7 @@ public final class IkarisConfig {
     // Gameplay Getters (A-Z)
     public static boolean anvilColorCodes() { return anvilColorCodes; }
     public static boolean armorStandArms() { return armorStandArms; }
+    public static boolean armorStandPoses() { return armorStandPoses; }
     public static boolean bedClickResetsPhantoms() { return bedClickResetsPhantoms; }
     public static boolean coloredSigns() { return coloredSigns; }
     public static boolean deathCoordsMessage() { return deathCoordsMessage; }

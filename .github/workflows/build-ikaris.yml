@@ -113,9 +113,23 @@ jobs:
           for dsp in find_files("DedicatedServerProperties.java"):
               t = dsp.read_text(encoding="utf-8")
               t_new = re.sub(r'("spawn-protection"\s*,\s*)16\b', r'\g<1>0', t)
+              t_new = re.sub(r'("motd"\s*,\s*)"A Minecraft Server"', r'\g<1>com.ikaris.core.IkarisIdentity.DEFAULT_MOTD', t_new)
               if t_new != t:
                   dsp.write_text(t_new, encoding="utf-8")
-                  print("Patched DedicatedServerProperties.java (spawn-protection default = 0)")
+                  print("Patched DedicatedServerProperties.java (spawn-protection=0, default MOTD=IkarisMC)")
+
+          for sr in find_files("SystemReport.java"):
+              t = sr.read_text(encoding="utf-8")
+              if "IkarisIdentity.crashReportDetails" not in t and "IkarisIdentity::crashReportDetails" not in t:
+                  t_new = re.sub(
+                      r'(public\s+SystemReport\s*\(\s*\)\s*\{)',
+                      r'\1\n        this.setDetail("IkarisMC", com.ikaris.core.IkarisIdentity::crashReportDetails);',
+                      t,
+                      count=1,
+                  )
+                  if t_new != t:
+                      sr.write_text(t_new, encoding="utf-8")
+                      print(f"Patched SystemReport.java with IkarisMC crash diagnostics ({sr})")
 
           for ds in find_files("DedicatedServer.java"):
               t = ds.read_text(encoding="utf-8")
@@ -132,7 +146,7 @@ jobs:
                   t = re.sub(r'(this\.server\.getPluginManager\(\)\.callEvent\(new\s+org\.bukkit\.event\.server\.ServerLoadEvent)', r'com.ikaris.core.IkarisServerHooks.onServerStarted();\n        \1', t, count=1)
               if "IkarisServerHooks.onServerShutdown" not in t:
                   t = re.sub(r'((?:public|protected)\s+void\s+stopServer\s*\([^)]*\)[^{]*\{)', r'\1\n        com.ikaris.core.IkarisServerHooks.onServerShutdown();', t, count=1)
-              t = re.sub(r'(public\s+String\s+getServerModName\s*\(\s*\)\s*\{[^}]*return\s+)[^;]+;', r'\1"IkarisMC";', t, count=1)
+              t = re.sub(r'(public\s+String\s+getServerModName\s*\(\s*\)\s*\{[^}]*return\s+)[^;]+;', r'\1com.ikaris.core.IkarisIdentity.f3Brand();', t, count=1)
               ms.write_text(t, encoding="utf-8")
               print("Patched MinecraftServer.java")
 
@@ -171,6 +185,24 @@ jobs:
                       t = t[:m.start()] + wrapper + t[m.end():]
                       sl.write_text(t, encoding="utf-8")
                       print(f"Patched ServerLevel#tickNonPassenger with IkarisNmsHooks.onEntityTypeTickNanos ({sl})")
+
+          # Wire real anti-bufferbloat chunk-batch pacing into PlayerChunkSender (zero packet reordering)
+          for pcs in find_files("PlayerChunkSender.java"):
+              t = pcs.read_text(encoding="utf-8")
+              if "onChunkBatchReceivedByClient0" not in t and "IkarisChunkPacer.paceBatchSize" not in t:
+                  pat = re.compile(r'([ \t]*)(public\s+void\s+onChunkBatchReceivedByClient\s*\(\s*(?:final\s+)?float\s+(\w+)\s*\)\s*\{)')
+                  m = pat.search(t)
+                  if m:
+                      indent, sig, param = m.group(1), m.group(2), m.group(3)
+                      wrapper = (
+                          f"{indent}{sig}\n"
+                          f"{indent}    this.onChunkBatchReceivedByClient0(com.ikaris.core.network.IkarisChunkPacer.paceBatchSize({param}));\n"
+                          f"{indent}}}\n\n"
+                          f"{indent}private void onChunkBatchReceivedByClient0(final float {param}) {{"
+                      )
+                      t = t[:m.start()] + wrapper + t[m.end():]
+                      pcs.write_text(t, encoding="utf-8")
+                      print(f"Patched PlayerChunkSender#onChunkBatchReceivedByClient with IkarisChunkPacer.paceBatchSize ({pcs})")
 
           for api_root in [Path("leaf-upstream/paper-api/src/main/java"), Path("leaf-upstream/leaf-api/src/main/java")]:
               if api_root.exists():
@@ -286,6 +318,8 @@ jobs:
                   if not ready and "Done (" in line:
                       ready = True
                       for cmd in [
+                          "ikaris about",
+                          "ikaris dimension",
                           "ikaris doctor",
                           "ikaris host",
                           "ikaris perf",
