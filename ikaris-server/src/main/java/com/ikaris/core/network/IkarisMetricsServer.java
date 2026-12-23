@@ -1,5 +1,6 @@
 package com.ikaris.core.network;
 
+import com.ikaris.core.IkarisBrand;
 import com.ikaris.core.concurrent.IkarisBurstGuard;
 import com.ikaris.core.concurrent.IkarisEntityBudget;
 import com.ikaris.core.concurrent.IkarisMemoryGuard;
@@ -14,15 +15,26 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Optional, off-by-default Prometheus &amp; JSON metrics endpoint powered by JDK's built-in
- * {@link HttpServer} (zero extra dependencies, defaults to {@code 127.0.0.1:9100}).
+ * Optional, off-by-default IkarisMC Live Web Dashboard, Prometheus &amp; JSON metrics endpoint
+ * powered by JDK's built-in {@link HttpServer} (zero extra dependencies, defaults to {@code 127.0.0.1:9100}).
+ *
+ * Endpoints:
+ *   - {@code /} or {@code /dashboard} — self-contained dark-mode live web dashboard (zero CDNs)
+ *   - {@code /metrics}                — Prometheus text format
+ *   - {@code /metrics.json}           — live JSON snapshot (feeds dashboard &amp; external tools)
+ *   - {@code /health}                 — health check
+ *   - {@code POST /api/dimension?dim=nether|end&amp;enabled=true|false} — token-protected toggle
  *
  * Reads ONLY cached thread-safe snapshots — never touches Bukkit worlds or entities from HTTP threads.
  */
@@ -35,14 +47,34 @@ public final class IkarisMetricsServer {
     private static volatile int activePort = 0;
     private static volatile String authToken = "";
 
+    public record PlayerEntry(String name, int pingMs) {}
+
+    @FunctionalInterface
+    public interface DimensionToggleHandler {
+        boolean toggle(String dim, boolean enabled);
+    }
+
+    private static volatile DimensionToggleHandler dimensionHandler;
+
     // Cached server-thread gauges updated once per second from IkarisServerHooks.
     private static volatile double cachedTps = 20.0D;
     private static volatile double cachedMspt = 0.0D;
     private static volatile int cachedPlayers = 0;
     private static volatile int cachedChunks = 0;
     private static volatile int cachedEntities = 0;
+    private static volatile String cachedHotspot = "None (healthy)";
+    private static volatile boolean cachedNetherEnabled = true;
+    private static volatile boolean cachedEndEnabled = true;
+    private static volatile long cachedShieldAlerts = 0L;
+    private static volatile long cachedShieldTrimmed = 0L;
+    private static volatile String cachedShieldLastAlert = "None";
+    private static volatile List<PlayerEntry> cachedPlayerList = List.of();
 
     private IkarisMetricsServer() {}
+
+    public static void setDimensionToggleHandler(DimensionToggleHandler handler) {
+        dimensionHandler = handler;
+    }
 
     public static void updateCachedWorldStats(double tps, double mspt, int players, int chunks, int entities) {
         cachedTps = Math.max(0.0D, Math.min(20.0D, tps));
@@ -50,6 +82,19 @@ public final class IkarisMetricsServer {
         cachedPlayers = Math.max(0, players);
         cachedChunks = Math.max(0, chunks);
         cachedEntities = Math.max(0, entities);
+    }
+
+    public static void updateCachedDashboardContext(
+            String hotspot, boolean netherEnabled, boolean endEnabled,
+            long shieldAlerts, long shieldTrimmed, String shieldLastAlert,
+            List<PlayerEntry> playerList) {
+        cachedHotspot = (hotspot == null || hotspot.isBlank()) ? "None (healthy)" : hotspot;
+        cachedNetherEnabled = netherEnabled;
+        cachedEndEnabled = endEnabled;
+        cachedShieldAlerts = Math.max(0L, shieldAlerts);
+        cachedShieldTrimmed = Math.max(0L, shieldTrimmed);
+        cachedShieldLastAlert = (shieldLastAlert == null || shieldLastAlert.isBlank()) ? "None" : shieldLastAlert;
+        cachedPlayerList = playerList == null ? List.of() : List.copyOf(playerList);
     }
 
     public static synchronized void configure(boolean enabled, String bind, int port, String token) {
@@ -73,18 +118,22 @@ public final class IkarisMetricsServer {
         try {
             HttpServer http = HttpServer.create(new InetSocketAddress(safeBind, safePort), 0);
             http.setExecutor(exec);
+            // Serve the HTML shell without requiring a header so browsers can prompt for the token.
+            http.createContext("/", ex -> handleRoot(ex));
+            http.createContext("/dashboard", ex -> handleHtml(ex));
             http.createContext("/metrics", ex -> handle(ex, "text/plain; version=0.0.4; charset=utf-8", renderPrometheus()));
             http.createContext("/metrics.json", ex -> handle(ex, "application/json; charset=utf-8", renderJson()));
             http.createContext("/health", ex -> handle(ex, "application/json; charset=utf-8", "{\"status\":\"ok\"}\n"));
+            http.createContext("/api/dimension", ex -> handleDimensionToggle(ex));
             http.start();
             server = http;
             executor = exec;
             activeBind = safeBind;
             activePort = safePort;
-            LOGGER.info("IkarisMC metrics endpoint listening on http://{}:{}/metrics (Prometheus & /metrics.json)", safeBind, safePort);
+            LOGGER.info("IkarisMC Live Dashboard & metrics listening on http://{}:{}/ (and /metrics, /metrics.json)", safeBind, safePort);
         } catch (IOException ex) {
             exec.shutdownNow();
-            LOGGER.warn("Could not start IkarisMC metrics server on {}:{}: {}", safeBind, safePort, ex.getMessage());
+            LOGGER.warn("Could not start IkarisMC metrics/dashboard server on {}:{}: {}", safeBind, safePort, ex.getMessage());
         }
     }
 
@@ -115,19 +164,22 @@ public final class IkarisMetricsServer {
         return activePort;
     }
 
-    private static void handle(HttpExchange ex, String contentType, String body) throws IOException {
+    private static void handleRoot(HttpExchange ex) throws IOException {
+        String path = ex.getRequestURI().getPath();
+        if (!"/".equals(path) && !"/index.html".equals(path)) {
+            sendBytes(ex, 404, "application/json; charset=utf-8", "{\"error\":\"not_found\"}\n");
+            return;
+        }
+        handleHtml(ex);
+    }
+
+    private static void handleHtml(HttpExchange ex) throws IOException {
         try {
-            if (!isAuthorized(ex.getRequestHeaders().getFirst("Authorization"))) {
-                byte[] denied = "{\"error\":\"unauthorized\"}\n".getBytes(StandardCharsets.UTF_8);
-                ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-                ex.sendResponseHeaders(401, denied.length);
-                try (OutputStream os = ex.getResponseBody()) {
-                    os.write(denied);
-                }
-                return;
-            }
-            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-            ex.getResponseHeaders().set("Content-Type", contentType);
+            byte[] bytes = renderDashboardHtml().getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().set("Cache-Control", "no-store");
+            ex.getResponseHeaders().set("X-Frame-Options", "DENY");
+            ex.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+            ex.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
             ex.sendResponseHeaders(200, bytes.length);
             try (OutputStream os = ex.getResponseBody()) {
                 os.write(bytes);
@@ -135,6 +187,91 @@ public final class IkarisMetricsServer {
         } finally {
             ex.close();
         }
+    }
+
+    private static void handleDimensionToggle(HttpExchange ex) throws IOException {
+        try {
+            if (!"POST".equalsIgnoreCase(ex.getRequestMethod())) {
+                sendBytes(ex, 405, "application/json; charset=utf-8", "{\"error\":\"method_not_allowed\"}\n");
+                return;
+            }
+            if (!isAuthorized(ex.getRequestHeaders().getFirst("Authorization"))) {
+                sendBytes(ex, 401, "application/json; charset=utf-8", "{\"error\":\"unauthorized\"}\n");
+                return;
+            }
+            String origin = ex.getRequestHeaders().getFirst("Origin");
+            String host = ex.getRequestHeaders().getFirst("Host");
+            if (origin != null && host != null && !originMatchesHost(origin, host)) {
+                sendBytes(ex, 403, "application/json; charset=utf-8", "{\"error\":\"forbidden_origin\"}\n");
+                return;
+            }
+            Map<String, String> params = parseQuery(ex.getRequestURI().getRawQuery());
+            String dim = params.getOrDefault("dim", "").toLowerCase(Locale.ROOT);
+            String enabledRaw = params.getOrDefault("enabled", "");
+            if ((!"nether".equals(dim) && !"end".equals(dim))
+                    || (!"true".equalsIgnoreCase(enabledRaw) && !"false".equalsIgnoreCase(enabledRaw))) {
+                sendBytes(ex, 400, "application/json; charset=utf-8", "{\"error\":\"invalid_params\"}\n");
+                return;
+            }
+            boolean enabled = Boolean.parseBoolean(enabledRaw);
+            DimensionToggleHandler handler = dimensionHandler;
+            if (handler == null) {
+                sendBytes(ex, 503, "application/json; charset=utf-8", "{\"error\":\"dimension_handler_unavailable\"}\n");
+                return;
+            }
+            boolean ok = handler.toggle(dim, enabled);
+            if ("nether".equals(dim)) cachedNetherEnabled = enabled;
+            else cachedEndEnabled = enabled;
+            String resp = String.format(Locale.ROOT,
+                    "{\"ok\":%s,\"dim\":\"%s\",\"enabled\":%s,\"netherEnabled\":%s,\"endEnabled\":%s}\n",
+                    ok, dim, enabled, cachedNetherEnabled, cachedEndEnabled);
+            sendBytes(ex, ok ? 200 : 500, "application/json; charset=utf-8", resp);
+        } finally {
+            ex.close();
+        }
+    }
+
+    private static void handle(HttpExchange ex, String contentType, String body) throws IOException {
+        try {
+            if (!isAuthorized(ex.getRequestHeaders().getFirst("Authorization"))) {
+                sendBytes(ex, 401, "application/json; charset=utf-8", "{\"error\":\"unauthorized\"}\n");
+                return;
+            }
+            sendBytes(ex, 200, contentType, body);
+        } finally {
+            ex.close();
+        }
+    }
+
+    private static void sendBytes(HttpExchange ex, int status, String contentType, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        ex.getResponseHeaders().set("Content-Type", contentType);
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        ex.sendResponseHeaders(status, bytes.length);
+        try (OutputStream os = ex.getResponseBody()) {
+            os.write(bytes);
+        }
+    }
+
+    private static boolean originMatchesHost(String origin, String host) {
+        String stripped = origin.replaceFirst("^https?://", "");
+        int slash = stripped.indexOf('/');
+        if (slash >= 0) stripped = stripped.substring(0, slash);
+        return stripped.equalsIgnoreCase(host);
+    }
+
+    private static Map<String, String> parseQuery(String rawQuery) {
+        Map<String, String> out = new HashMap<>();
+        if (rawQuery == null || rawQuery.isEmpty()) return out;
+        for (String pair : rawQuery.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0) {
+                String k = URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8);
+                String v = URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
+                out.put(k, v);
+            }
+        }
+        return out;
     }
 
     static boolean isAuthorized(String header) {
@@ -150,7 +287,7 @@ public final class IkarisMetricsServer {
         IkarisTickProfiler.Snapshot tick = IkarisTickProfiler.cached();
         IkarisMemoryGuard.Snapshot mem = IkarisMemoryGuard.snapshot();
         IkarisPingMonitor.GlobalPingSnapshot ping = IkarisPingMonitor.globalSnapshot(cachedMspt);
-        StringBuilder sb = new StringBuilder(1024);
+        StringBuilder sb = new StringBuilder(1280);
         gauge(sb, "ikaris_tps", "Current 1m server TPS", cachedTps);
         gauge(sb, "ikaris_mspt_avg", "Average tick time in milliseconds", cachedMspt);
         gauge(sb, "ikaris_mspt_p95", "95th percentile tick time in ms", tick.p95Ms());
@@ -171,6 +308,10 @@ public final class IkarisMetricsServer {
         gauge(sb, "ikaris_ping_avg_ms", "Average player ping in ms", ping.avgMs());
         gauge(sb, "ikaris_ping_p95_ms", "95th percentile player ping in ms", ping.p95Ms());
         gauge(sb, "ikaris_ping_jitter_ms", "Average player ping jitter in ms", ping.avgJitterMs());
+        gauge(sb, "ikaris_lag_shield_alerts", "Total runaway-chunk shield alerts", cachedShieldAlerts);
+        gauge(sb, "ikaris_lag_shield_trimmed", "Total excess entities trimmed by lag shield", cachedShieldTrimmed);
+        gauge(sb, "ikaris_nether_enabled", "1 when Nether is enabled", cachedNetherEnabled ? 1 : 0);
+        gauge(sb, "ikaris_end_enabled", "1 when The End is enabled", cachedEndEnabled ? 1 : 0);
         return sb.toString();
     }
 
@@ -188,18 +329,114 @@ public final class IkarisMetricsServer {
                     esc(hit.plugin()), hit.percent(), hit.samples()));
         }
         topPlugins.append(']');
+        StringBuilder playerJson = new StringBuilder("[");
+        List<PlayerEntry> plist = cachedPlayerList;
+        for (int i = 0; i < plist.size(); i++) {
+            PlayerEntry pe = plist.get(i);
+            if (i > 0) playerJson.append(',');
+            playerJson.append(String.format(Locale.ROOT,
+                    "{\"name\":\"%s\",\"ping\":%d}", esc(pe.name()), pe.pingMs()));
+        }
+        playerJson.append(']');
         return String.format(Locale.ROOT,
-                "{\"tps\":%.2f,\"mspt\":%.2f,\"p95Ms\":%.2f,\"p99Ms\":%.2f,\"jitterMs\":%.2f,"
+                "{\"version\":\"%s\",\"tps\":%.2f,\"mspt\":%.2f,\"p95Ms\":%.2f,\"p99Ms\":%.2f,\"jitterMs\":%.2f,"
                         + "\"smoothness\":%d,\"spikes60s\":%d,\"tickBudgetPct\":%d,\"entityRangePct\":%d,"
                         + "\"burstActive\":%s,\"chunkPacingPct\":%d,\"heapUsedMb\":%d,\"heapMaxMb\":%d,"
                         + "\"gcPct\":%.1f,\"memoryStatus\":\"%s\",\"players\":%d,\"chunks\":%d,\"entities\":%d,"
-                        + "\"pingAvgMs\":%.1f,\"pingP95Ms\":%d,\"pingJitterMs\":%.1f,\"diagnosis\":\"%s\",\"topPlugins\":%s}\n",
-                cachedTps, cachedMspt, tick.p95Ms(), tick.p99Ms(), tick.jitterMs(),
+                        + "\"pingAvgMs\":%.1f,\"pingP95Ms\":%d,\"pingJitterMs\":%.1f,\"diagnosis\":\"%s\","
+                        + "\"hotspot\":\"%s\",\"netherEnabled\":%s,\"endEnabled\":%s,"
+                        + "\"lagShieldAlerts\":%d,\"lagShieldTrimmed\":%d,\"lagShieldLast\":\"%s\","
+                        + "\"tokenRequired\":%s,\"playerList\":%s,\"topPlugins\":%s}\n",
+                esc(IkarisBrand.VERSION), cachedTps, cachedMspt, tick.p95Ms(), tick.p99Ms(), tick.jitterMs(),
                 tick.smoothnessScore(), tick.spikesOver50Ms(), IkarisTickBudget.scalePercent(),
                 IkarisEntityBudget.rangeScalePercent(), IkarisBurstGuard.isBurstActive(),
                 IkarisChunkPacer.pacingPercent(), mem.usedMb(), mem.maxMb(), mem.gcTimePercent(),
                 esc(mem.status().label()), cachedPlayers, cachedChunks, cachedEntities,
-                ping.avgMs(), ping.p95Ms(), ping.avgJitterMs(), esc(ping.diagnosis()), topPlugins);
+                ping.avgMs(), ping.p95Ms(), ping.avgJitterMs(), esc(ping.diagnosis()),
+                esc(cachedHotspot), cachedNetherEnabled, cachedEndEnabled,
+                cachedShieldAlerts, cachedShieldTrimmed, esc(cachedShieldLastAlert),
+                !authToken.isEmpty(), playerJson, topPlugins);
+    }
+
+    /** Self-contained obsidian-cyan single-page dark dashboard (no external CDNs or assets). */
+    public static String renderDashboardHtml() {
+        return "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+                + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                + "<title>IkarisMC Live Dashboard</title>"
+                + "<style>"
+                + ":root{--bg:#0d1018;--panel:#151a27;--panel2:#1b2233;--line:#263047;--text:#e6edf7;--muted:#90a0ba;--cyan:#2dd4bf;--good:#34d399;--warn:#fbbf24;--bad:#f87171}"
+                + "*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:18px}"
+                + ".wrap{max-width:1120px;margin:0 auto}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--line);border-top:2px solid var(--cyan);border-radius:12px;padding:14px 18px;margin-bottom:14px;flex-wrap:wrap}"
+                + ".brand{display:flex;align-items:baseline;gap:10px}.brand h1{margin:0;font-size:20px;letter-spacing:.3px}.tag{color:var(--cyan);font-size:12px;font-weight:600}.sub{color:var(--muted);font-size:12px}"
+                + ".dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--good);margin-right:6px}.dot.off{background:var(--bad)}"
+                + ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:14px}"
+                + ".card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}"
+                + ".k{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.7px}.v{font-size:26px;font-weight:700;margin-top:4px}.h{color:var(--muted);font-size:12px;margin-top:2px}"
+                + ".two{display:grid;grid-template-columns:1.35fr 1fr;gap:12px;margin-bottom:14px}@media(max-width:820px){.two{grid-template-columns:1fr}}"
+                + "svg.chart{width:100%;height:110px;display:block;margin-top:8px;background:var(--panel2);border-radius:8px;border:1px solid var(--line)}"
+                + ".bar{height:12px;background:var(--panel2);border-radius:99px;overflow:hidden;border:1px solid var(--line);margin-top:10px}.fill{height:100%;background:linear-gradient(90deg,var(--cyan),var(--good));transition:width .35s}"
+                + ".row{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.06)}.row:last-child{border-bottom:0}"
+                + ".btn{border:1px solid var(--line);background:var(--panel2);color:var(--text);padding:7px 14px;border-radius:8px;font-weight:600;cursor:pointer}.btn.on{border-color:var(--good);color:var(--good)}.btn.off{border-color:var(--bad);color:var(--bad)}"
+                + ".pill{display:inline-block;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:700;background:var(--panel2);border:1px solid var(--line)}"
+                + ".alert{background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.45);color:#fecaca;border-radius:10px;padding:10px 14px;margin-bottom:14px;display:none}"
+                + "#authBar{background:var(--panel);border:1px solid var(--warn);border-radius:10px;padding:12px;margin-bottom:14px;display:none;gap:8px;align-items:center;flex-wrap:wrap}"
+                + "#authBar input{background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:7px 10px;border-radius:8px;min-width:220px}"
+                + "table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 4px;text-align:left;border-bottom:1px solid rgba(255,255,255,.06)}th{color:var(--muted);font-size:11px;text-transform:uppercase}"
+                + "</style></head><body><div class=\"wrap\">"
+                + "<div class=\"top\"><div><div class=\"brand\"><h1>IkarisMC</h1><span class=\"tag\" id=\"ver\">v" + esc(IkarisBrand.VERSION) + "</span></div>"
+                + "<div class=\"sub\">Live Server Dashboard &bull; Made By IgrisGaming</div></div>"
+                + "<div class=\"sub\"><span class=\"dot\" id=\"liveDot\"></span><span id=\"liveTxt\">Connecting...</span></div></div>"
+                + "<div id=\"authBar\"><span>Bearer Token Required:</span><input id=\"tok\" type=\"password\" placeholder=\"network.metrics-token\"><button class=\"btn on\" onclick=\"saveToken()\">Unlock</button></div>"
+                + "<div class=\"alert\" id=\"alertBox\"></div>"
+                + "<div class=\"grid\">"
+                + "<div class=\"card\"><div class=\"k\">TPS (1m)</div><div class=\"v\" id=\"tps\">--</div><div class=\"h\" id=\"burst\">Idle</div></div>"
+                + "<div class=\"card\"><div class=\"k\">MSPT</div><div class=\"v\" id=\"mspt\">--</div><div class=\"h\" id=\"msptSub\">p95 -- / jitter --</div></div>"
+                + "<div class=\"card\"><div class=\"k\">Smoothness</div><div class=\"v\" id=\"smooth\">--</div><div class=\"h\" id=\"spikes\">0 spikes (60s)</div></div>"
+                + "<div class=\"card\"><div class=\"k\">Ping (avg / p95)</div><div class=\"v\" id=\"ping\">--</div><div class=\"h\" id=\"pacing\">Chunk pacing 100%</div></div>"
+                + "<div class=\"card\"><div class=\"k\">Players</div><div class=\"v\" id=\"players\">0</div><div class=\"h\" id=\"worldCounts\">0 chunks &bull; 0 entities</div></div>"
+                + "<div class=\"card\"><div class=\"k\">Lag Shield</div><div class=\"v\" id=\"shield\">0</div><div class=\"h\" id=\"shieldSub\">0 trimmed</div></div>"
+                + "</div>"
+                + "<div class=\"two\">"
+                + "<div class=\"card\"><div class=\"row\" style=\"padding:0;border:0\"><div class=\"k\">Live History (2s ticks)</div><div class=\"h\"><span style=\"color:var(--cyan)\">&#9644; MSPT</span> &nbsp;<span style=\"color:var(--good)\">&#9644; TPS</span> &nbsp;<span style=\"color:#a78bfa\">&#9644; Smooth</span></div></div><svg class=\"chart\" id=\"msptChart\" viewBox=\"0 0 600 110\" preserveAspectRatio=\"none\"></svg>"
+                + "<div class=\"k\" style=\"margin-top:14px\">Heap / Memory</div><div class=\"row\"><span id=\"heapTxt\">-- / -- MB</span><span class=\"pill\" id=\"memBadge\">--</span></div>"
+                + "<div class=\"bar\"><div class=\"fill\" id=\"heapBar\" style=\"width:0%\"></div></div></div>"
+                + "<div class=\"card\"><div class=\"k\">Dimension Controls (server.properties &harr; bukkit.yml)</div>"
+                + "<div class=\"row\"><div><b>The Nether</b><div class=\"h\">allow-nether</div></div><button class=\"btn on\" id=\"btnNether\" onclick=\"toggleDim('nether')\">ON</button></div>"
+                + "<div class=\"row\"><div><b>The End</b><div class=\"h\">allow-end</div></div><button class=\"btn on\" id=\"btnEnd\" onclick=\"toggleDim('end')\">ON</button></div>"
+                + "<div class=\"k\" style=\"margin-top:14px\">Diagnostics</div>"
+                + "<div class=\"row\"><span>Hotspot</span><span class=\"h\" id=\"hotspot\">None (healthy)</span></div>"
+                + "<div class=\"row\"><span>Ping Status</span><span class=\"h\" id=\"diag\">--</span></div>"
+                + "<div class=\"row\"><span>Top Plugin</span><span class=\"h\" id=\"topPlug\">Idle</span></div></div></div>"
+                + "<div class=\"card\"><div class=\"k\">Online Players &amp; Ping</div><table><thead><tr><th>Player</th><th>Ping</th></tr></thead><tbody id=\"plist\"><tr><td colspan=\"2\" class=\"h\">No players online</td></tr></tbody></table></div>"
+                + "</div>"
+                + "<script>"
+                + "let hist=[],tHist=[],sHist=[],curN=true,curE=true;"
+                + "function hdr(){const t=sessionStorage.getItem('ik_tok');return t?{'Authorization':'Bearer '+t}:{};}"
+                + "function saveToken(){const v=document.getElementById('tok').value.trim();if(v)sessionStorage.setItem('ik_tok',v);document.getElementById('authBar').style.display='none';poll();}"
+                + "function esc(s){return String(s).replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));}"
+                + "function line(arr,max,col,w,h,op){const pts=arr.map((v,i)=>`${(i/Math.max(1,arr.length-1))*w},${h-Math.min(1,Math.max(0,v/max))*(h-14)-6}`).join(' ');return `<polyline fill=\"none\" stroke=\"${col}\" stroke-opacity=\"${op}\" stroke-width=\"2\" points=\"${pts}\"/>`;}"
+                + "function draw(){const svg=document.getElementById('msptChart');if(!hist.length)return;const max=Math.max(50,...hist);const w=600,h=110;const y50=h-Math.min(1,50/max)*(h-14)-6;svg.innerHTML=`<line x1=\"0\" y1=\"${y50}\" x2=\"${w}\" y2=\"${y50}\" stroke=\"#f87171\" stroke-dasharray=\"5,5\" stroke-opacity=\".45\"/>${line(sHist,100,'#a78bfa',w,h,.55)}${line(tHist,20,'#34d399',w,h,.75)}${line(hist,max,'#2dd4bf',w,h,1)}`;}"
+                + "function setBtn(id,on){const b=document.getElementById(id);b.textContent=on?'ON':'OFF';b.className='btn '+(on?'on':'off');}"
+                + "async function toggleDim(d){const next=d==='nether'?!curN:!curE;const r=await fetch(`/api/dimension?dim=${d}&enabled=${next}`,{method:'POST',headers:hdr()});if(r.status===401){document.getElementById('authBar').style.display='flex';return;}if(r.ok){const j=await r.json();curN=j.netherEnabled;curE=j.endEnabled;setBtn('btnNether',curN);setBtn('btnEnd',curE);}}"
+                + "async function poll(){try{const r=await fetch('/metrics.json',{headers:hdr()});if(r.status===401){document.getElementById('authBar').style.display='flex';document.getElementById('liveDot').className='dot off';document.getElementById('liveTxt').textContent='Token required';return;}if(!r.ok)throw new Error(r.status);const d=await r.json();"
+                + "document.getElementById('liveDot').className='dot';document.getElementById('liveTxt').textContent='Live • updated '+new Date().toLocaleTimeString();"
+                + "document.getElementById('ver').textContent='v'+d.version;"
+                + "document.getElementById('tps').textContent=d.tps.toFixed(2);document.getElementById('tps').style.color=d.tps>=19?'var(--good)':d.tps>=16?'var(--warn)':'var(--bad)';"
+                + "document.getElementById('burst').textContent=d.burstActive?'Burst smoothing active':'Healthy / idle';"
+                + "document.getElementById('mspt').textContent=d.mspt.toFixed(1)+'ms';document.getElementById('msptSub').textContent=`p95 ${d.p95Ms.toFixed(1)}ms • jitter ${d.jitterMs.toFixed(1)}ms`;"
+                + "document.getElementById('smooth').textContent=d.smoothness+'/100';document.getElementById('spikes').textContent=d.spikes60s+' spikes (60s)';"
+                + "document.getElementById('ping').textContent=d.players?`${Math.round(d.pingAvgMs)}/${d.pingP95Ms}ms`:'--';document.getElementById('pacing').textContent=`Chunk pacing ${d.chunkPacingPct}%`;"
+                + "document.getElementById('players').textContent=d.players;document.getElementById('worldCounts').textContent=`${d.chunks} chunks • ${d.entities} entities`;"
+                + "document.getElementById('shield').textContent=d.lagShieldAlerts;document.getElementById('shieldSub').textContent=d.lagShieldTrimmed+' trimmed';"
+                + "const pct=d.heapMaxMb>0?Math.min(100,Math.round(d.heapUsedMb*100/d.heapMaxMb)):0;document.getElementById('heapTxt').textContent=`${d.heapUsedMb} / ${d.heapMaxMb} MB (${pct}%) • GC ${d.gcPct.toFixed(1)}%`;document.getElementById('heapBar').style.width=pct+'%';document.getElementById('memBadge').textContent=d.memoryStatus;"
+                + "curN=d.netherEnabled;curE=d.endEnabled;setBtn('btnNether',curN);setBtn('btnEnd',curE);"
+                + "document.getElementById('hotspot').textContent=d.hotspot;document.getElementById('diag').textContent=d.diagnosis;"
+                + "document.getElementById('topPlug').textContent=(d.topPlugins&&d.topPlugins.length)?`${d.topPlugins[0].plugin} (${d.topPlugins[0].percent}%)`:'Idle';"
+                + "const ab=document.getElementById('alertBox');if(d.lagShieldLast&&d.lagShieldLast!=='None'){ab.style.display='block';ab.textContent='Lag Shield Alert: '+d.lagShieldLast;}else{ab.style.display='none';}"
+                + "const tb=document.getElementById('plist');if(d.playerList&&d.playerList.length){tb.innerHTML=d.playerList.map(p=>`<tr><td>${esc(p.name)}</td><td style=\"color:${p.ping<90?'var(--good)':p.ping<180?'var(--warn)':'var(--bad)'}\">${p.ping} ms</td></tr>`).join('');}else{tb.innerHTML='<tr><td colspan=\"2\" class=\"h\">No players online</td></tr>';}"
+                + "hist.push(d.mspt);tHist.push(d.tps);sHist.push(d.smoothness);if(hist.length>60){hist.shift();tHist.shift();sHist.shift();}draw();"
+                + "}catch(e){document.getElementById('liveDot').className='dot off';document.getElementById('liveTxt').textContent='Offline';}}"
+                + "poll();setInterval(poll,2000);</script></body></html>";
     }
 
     private static void gauge(StringBuilder sb, String name, String help, double value) {

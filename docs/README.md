@@ -1,6 +1,6 @@
 # IkarisMC Documentation
 
-Everything you need to configure, tune, build, and maintain **IkarisMC 1.2.0**.
+Everything you need to configure, tune, build, and maintain **IkarisMC 1.2.3**.
 
 | Guide | What it covers |
 |---|---|

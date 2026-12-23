@@ -43,7 +43,7 @@ public final class IkarisAPI {
     }
 
     public static String getVersion() {
-        return provider != null ? provider.version() : "1.2.0";
+        return provider != null ? provider.version() : "1.2.3";
     }
 
     public static String getBrand() {

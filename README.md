@@ -1,8 +1,8 @@
-# IkarisMC 1.2.0
+# IkarisMC 1.2.3
 
 **IkarisMC** is the main non-Folia, performance-focused Minecraft plugin server — built on a pinned **Leaf `ver/26.3`** upstream base (Paper, Gale, Purpur, Lithium, Java 25). It keeps the full Paper/Leaf plugin API and vanilla farm mechanics while adding adaptive load control, anti-bufferbloat chunk pacing, plugin-lag attribution, schema-migrated config, optional Prometheus/JSON metrics, security tools, and a single tidy A–Z config file.
 
-> This repository is a **source overlay and build automation project**; GitHub Actions builds and smoke-tests `ikaris-server.jar` and `ikaris-api-1.2.0.jar` on JDK 25.
+> This repository is a **source overlay and build automation project**; GitHub Actions builds and smoke-tests `ikaris-server.jar` and `ikaris-api-1.2.3.jar` on JDK 25.
 
 ## Documentation
 
@@ -51,9 +51,9 @@ Experimental options (`parallel-world-ticking`, `optimize-non-flush-packet-sendi
 .\setup-ikaris.ps1
 ```
 
-The script clones the pinned Leaf branch, applies its patches, injects the IkarisMC sources and builds `dist/ikaris-server.jar` and `dist/ikaris-api-1.2.0.jar`. It fails clearly if either jar is missing. A build needs network access to GitHub and the upstream Gradle dependencies.
+The script clones the pinned Leaf branch, applies its patches, injects the IkarisMC sources and builds `dist/ikaris-server.jar` and `dist/ikaris-api-1.2.3.jar`. It fails clearly if either jar is missing. A build needs network access to GitHub and the upstream Gradle dependencies.
 
-GitHub Actions builds both jars on every push to `main`/`master` or manual dispatch, runs **all 10 automated verification suites**, and performs a **headless boot smoke test** (booting `ikaris-server.jar --nogui`, executing `/ikaris` diagnostics, verifying `config-version`, and checking clean shutdown). Pushing a tag such as `v1.2.0` publishes both jars to GitHub Releases.
+GitHub Actions builds both jars on every push to `main`/`master` or manual dispatch, runs **all 10 automated verification suites**, and performs a **headless boot smoke test** (booting `ikaris-server.jar --nogui`, executing `/ikaris` diagnostics, verifying `config-version`, and checking clean shutdown). Pushing a tag such as `v1.2.3` publishes both jars to GitHub Releases.
 
 ## Run
 

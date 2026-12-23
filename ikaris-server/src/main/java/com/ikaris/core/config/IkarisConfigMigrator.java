@@ -19,7 +19,7 @@ import java.util.List;
 public final class IkarisConfigMigrator {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(IkarisConfigMigrator.class);
-    public static final int CURRENT_VERSION = 9;
+    public static final int CURRENT_VERSION = 10;
 
     public record MigrationResult(int fromVersion, int toVersion, List<String> actions) {
         public boolean migrated() {

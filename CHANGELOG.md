@@ -2,9 +2,9 @@
 
 Newest first. Builds are source overlays: a full Paperweight/Leaf build and plugin regression test is still required before production use.
 
-## 1.2.0
+## 1.2.3
 
-- **Version bump:** promoted the full v4–v8 upgrade suite (signature smooth-TPS engines, `IkarisNmsHooks` Leaf tick-loop wiring, anti-bufferbloat chunk pacing, opt-in plugin-lag attribution, schema migrator `config-version: 8`, `/ikaris host` local-host multiplayer with LAN broadcast & IGDv2/CGNAT UPnP, `/ikaris tune`, optional Prometheus/JSON metrics endpoint, smart hotspot filtering, `/ikaris ping`, universal two-way `server-yamls.*` mirror, and CI headless boot smoke test) to **IkarisMC `1.2.0`**.
+- **Version bump:** promoted the full v4–v8 upgrade suite (signature smooth-TPS engines, `IkarisNmsHooks` Leaf tick-loop wiring, anti-bufferbloat chunk pacing, opt-in plugin-lag attribution, schema migrator `config-version: 8`, `/ikaris host` local-host multiplayer with LAN broadcast & IGDv2/CGNAT UPnP, `/ikaris tune`, optional Prometheus/JSON metrics endpoint, smart hotspot filtering, `/ikaris ping`, universal two-way `server-yamls.*` mirror, and CI headless boot smoke test) to **IkarisMC `1.2.3`**.
 - **Removed bundled launch scripts (`launch/start.bat`, `launch/start.sh`, `tests/launcher.py`):** matches Paper, Purpur, and Leaf releases by shipping the server jar directly (run `/ikaris tune jvm` for tailored Java 25 flags).
 - **Fixed `/ikaris perf` measuring 50 ms tick intervals instead of real CPU MSPT (`IkarisTickProfiler`, `IkarisServerHooks`, `IkarisTickBudget`, `IkarisNmsHooks`):** switched live tick sampling from tick-start wall-clock gaps (`recordTick()`) to Paper/Leaf's real per-tick CPU durations (`Bukkit.getTickTimes()` via `recordBatchNanos(...)` every 100 ticks + `Bukkit.getAverageTickTime()` via `updateLiveAvgMspt(...)` every 20 ticks), eliminating false `50.0 ms` MSPT, fake spikes, depressed smoothness scores, and prematurely throttled tick/entity budgets on healthy 20 TPS servers.
 - **Fixed aggressive dropped-item merging (`IkarisProfiles`):** reverted `spigot.yml` profile defaults from `merge-radius.item: 3.0 / 3.5` (which merged dropped items 6–7 blocks apart and through walls) back to vanilla/Paper default **`0.5`**, dropped the `merge-radius.exp: 3.5 / 4.0` override (keeping vanilla `-1`), and added a one-time safe `v1 -> v2` marker migration that resets only those exact legacy defaults without overwriting custom admin edits.
@@ -21,9 +21,23 @@ Newest first. Builds are source overlays: a full Paperweight/Leaf build and plug
 - **Live Anti-Bufferbloat Chunk-Batch Pacing & v3 Paper Optimizations (`PlayerChunkSender`, `IkarisChunkPacer`, `IkarisProfiles`):**
   - Wrapped `net.minecraft.server.network.PlayerChunkSender#onChunkBatchReceivedByClient(float)` (via `onChunkBatchReceivedByClient0` in CI and `setup-ikaris.ps1`) to feed live `IkarisChunkPacer.paceBatchSize(...)` — unchanged at 100% when healthy, gently scaled down (floor `1.0`) during bursts, jitter spikes, or high MSPT without touching Netty packet order.
   - Added 3 verified PaperMC `config/paper-world-defaults.yml` TPS/ping optimizations (`chunks.prevent-moving-into-unloaded-chunks: true`, `collisions.max-entity-collisions: 2/4`, `entities.armor-stands.do-collision-entity-lookups: false`) with safe non-destructive `v3` marker migration.
-- **Bedrock-Style Posable Armor Stands (`IkarisArmorStandPoses`, `gameplay.armor-stand-poses: true`, `config-version: 9`):**
+- **Bedrock-Style Posable Armor Stands (`IkarisArmorStandPoses`, `gameplay.armor-stand-poses: true`):**
   - Sneak + Right-Click any non-marker armor stand (main hand) to cycle through all **13 official Bedrock Edition poses** (*Default, None, Solemn, Athena, Brandish, Honor, Entertain, Salute, Hero, Riposte, Zombie, Can-Can A, Can-Can B*) with action-bar feedback.
   - Saves pose index in `PersistentDataContainer` (persists across restarts/chunk unloads), auto-enables arms when `gameplay.armor-stand-arms` is on, skips marker hologram stands, and runs at `EventPriority.HIGH` (`ignoreCancelled = true`) to respect claim/protection plugins.
+- **Optional Built-In Live Web Dashboard (`IkarisMetricsServer`, `network.metrics-enabled: false`):**
+  - Upgrades the off-by-default `127.0.0.1:9100` endpoint with a zero-CDN obsidian-cyan single-page dashboard at `/` and `/dashboard` featuring a live **TPS / MSPT / Smoothness** SVG chart, heap/GC bar, online player ping table, hotspot & Lag Shield alert banner, top plugin lag attribution, and token- + Origin-protected **Nether/End ON/OFF** controls (`POST /api/dimension`).
+  - Adds Prometheus gauges (`ikaris_lag_shield_alerts`, `ikaris_lag_shield_trimmed`, `ikaris_nether_enabled`, `ikaris_end_enabled`) and expanded `/metrics.json` fields (`version`, `hotspot`, `netherEnabled`, `endEnabled`, `lagShield*`, `tokenRequired`, `playerList`).
+- **Per-Chunk Runaway / Lag-Machine Shield (`IkarisLagShield`, `lag-guard.runaway-shield-enabled: true`):**
+  - Runs a bounded rotating scan every 100 ticks (5s, max 800 chunks) to contain extreme single-chunk pile-ups (arrows `120`, unnamed ground items `250`, primed TNT `32`, empty unnamed vehicles `48`) by trimming only the offending chunk down to threshold while leaving normal farms, ridden vehicles, and named items untouched.
+  - Surfaces alerts in `/ikaris report`, `tps_drop.log` (`LAG_SHIELD`), Discord alerts (`lag_shield`), Prometheus/JSON metrics, and the Live Web Dashboard with 30s per-chunk alert cooldown.
+- **Zero-Plugin "Vanilla+" SMP QoL Suite (`IkarisVanillaPlus`, `config-version: 10`):**
+  - All individually toggleable under `gameplay.*` and respecting claim/protection plugins (`EventPriority.HIGH`, `ignoreCancelled = true`):
+    - **Right-click harvest & replant** (`gameplay.right-click-harvest: true`) — wheat, carrots, potatoes, beetroots, nether wart with empty hand or hoe, deducting 1 seed/crop so there is no duplication.
+    - **Sit on stairs & slabs** (`gameplay.sit-on-stairs: false`) — right-side-up stairs & bottom slabs with empty hand and clear headroom; seat entities cleaned up on dismount/quit/death/shutdown.
+    - **Lock item frames** (`gameplay.lock-item-frames: false`) — Sneak + Right-Click with a Stick (does not conflict with Shears invisibility).
+    - **Leash villagers** (`gameplay.leash-villagers: false`) — Right-Click with a Lead.
+    - **Percentage sleep skip** (`gameplay.sleep-percentage: 50`) — skips night & clears storm when the configured share of overworld players sleep.
+    - **Safe owner-protected death graves** (`gameplay.death-graves: false`) — places a PDC-tagged chest at death (up to 27 stacks, overflow drops normally) protected from non-owner open/break.
 
 ### Inbuilt Local-Host Multiplayer & Normal-Host Safety (v8)
 - **LAN World Auto-Discovery (`IkarisLanBroadcaster`, `network.lan-broadcast: false`):**

@@ -51,6 +51,7 @@ public final class IkarisConfig {
     private static volatile boolean bedClickResetsPhantoms = false;
     private static volatile boolean coloredSigns = true;
     private static volatile boolean deathCoordsMessage = true;
+    private static volatile boolean deathGraves = false;
     private static volatile boolean disableBedExplosion = false;
     private static volatile boolean disableCreeperGrief = false;
     private static volatile boolean disableCropTrampling = false;
@@ -62,9 +63,14 @@ public final class IkarisConfig {
     private static volatile boolean enderPearlDamage = true;
     private static volatile boolean fastVillagerRestock = false;
     private static volatile boolean invisibleItemFrames = false;
+    private static volatile boolean leashVillagers = false;
+    private static volatile boolean lockItemFrames = false;
     private static volatile boolean playerHeadDrops = true;
     private static volatile boolean removeAnvilRepairCap = true;
+    private static volatile boolean rightClickHarvest = true;
     private static volatile boolean silkTouchSpawners = false;
+    private static volatile boolean sitOnStairs = false;
+    private static volatile int sleepPercentage = 50;
     private static volatile boolean tabPingIndicator = true;
 
     // Lag Guard (A-Z)
@@ -74,6 +80,11 @@ public final class IkarisConfig {
     private static volatile boolean lagGuardMobCapCleanup = true;
     private static volatile double lagGuardMsptThreshold = 45.0;
     private static volatile boolean lagGuardRedstoneThrottle = false;
+    private static volatile boolean runawayShieldEnabled = true;
+    private static volatile int runawayShieldMaxArrows = 120;
+    private static volatile int runawayShieldMaxItems = 250;
+    private static volatile int runawayShieldMaxTnt = 32;
+    private static volatile int runawayShieldMaxVehicles = 48;
 
     // Logging (A-Z)
     private static volatile boolean auditEnabled = true;
@@ -196,6 +207,7 @@ public final class IkarisConfig {
         cfg.addDefault("gameplay.bed-click-resets-phantoms", false);
         cfg.addDefault("gameplay.colored-signs", true);
         cfg.addDefault("gameplay.death-coords-message", true);
+        cfg.addDefault("gameplay.death-graves", false);
         cfg.addDefault("gameplay.disable-bed-explosion", false);
         cfg.addDefault("gameplay.disable-creeper-grief", false);
         cfg.addDefault("gameplay.disable-crop-trampling", false);
@@ -207,9 +219,14 @@ public final class IkarisConfig {
         cfg.addDefault("gameplay.ender-pearl-damage", true);
         cfg.addDefault("gameplay.fast-villager-restock", false);
         cfg.addDefault("gameplay.invisible-item-frames", false);
+        cfg.addDefault("gameplay.leash-villagers", false);
+        cfg.addDefault("gameplay.lock-item-frames", false);
         cfg.addDefault("gameplay.player-head-drops", true);
         cfg.addDefault("gameplay.remove-anvil-repair-cap", true);
+        cfg.addDefault("gameplay.right-click-harvest", true);
         cfg.addDefault("gameplay.silk-touch-spawners", false);
+        cfg.addDefault("gameplay.sit-on-stairs", false);
+        cfg.addDefault("gameplay.sleep-percentage", 50);
 
         // 2. Lag Guard (A-Z)
         cfg.addDefault("lag-guard.enabled", true);
@@ -218,6 +235,11 @@ public final class IkarisConfig {
         cfg.addDefault("lag-guard.mob-cap-cleanup", true);
         cfg.addDefault("lag-guard.mspt-threshold", 45.0);
         cfg.addDefault("lag-guard.redstone-throttle", false);
+        cfg.addDefault("lag-guard.runaway-shield-enabled", true);
+        cfg.addDefault("lag-guard.runaway-shield-max-arrows", 120);
+        cfg.addDefault("lag-guard.runaway-shield-max-items", 250);
+        cfg.addDefault("lag-guard.runaway-shield-max-tnt", 32);
+        cfg.addDefault("lag-guard.runaway-shield-max-vehicles", 48);
 
         // 3. Logging (A-Z)
         cfg.addDefault("logging.audit-enabled", true);
@@ -334,6 +356,7 @@ public final class IkarisConfig {
         bedClickResetsPhantoms = cfg.getBoolean("gameplay.bed-click-resets-phantoms", false);
         coloredSigns = cfg.getBoolean("gameplay.colored-signs", true);
         deathCoordsMessage = cfg.getBoolean("gameplay.death-coords-message", true);
+        deathGraves = cfg.getBoolean("gameplay.death-graves", false);
         disableBedExplosion = cfg.getBoolean("gameplay.disable-bed-explosion", false);
         disableCreeperGrief = cfg.getBoolean("gameplay.disable-creeper-grief", false);
         disableCropTrampling = cfg.getBoolean("gameplay.disable-crop-trampling", false);
@@ -345,9 +368,14 @@ public final class IkarisConfig {
         enderPearlDamage = cfg.getBoolean("gameplay.ender-pearl-damage", true);
         fastVillagerRestock = cfg.getBoolean("gameplay.fast-villager-restock", false);
         invisibleItemFrames = cfg.getBoolean("gameplay.invisible-item-frames", false);
+        leashVillagers = cfg.getBoolean("gameplay.leash-villagers", false);
+        lockItemFrames = cfg.getBoolean("gameplay.lock-item-frames", false);
         playerHeadDrops = cfg.getBoolean("gameplay.player-head-drops", true);
         removeAnvilRepairCap = cfg.getBoolean("gameplay.remove-anvil-repair-cap", true);
+        rightClickHarvest = cfg.getBoolean("gameplay.right-click-harvest", true);
         silkTouchSpawners = cfg.getBoolean("gameplay.silk-touch-spawners", false);
+        sitOnStairs = cfg.getBoolean("gameplay.sit-on-stairs", false);
+        sleepPercentage = Math.max(0, Math.min(100, cfg.getInt("gameplay.sleep-percentage", 50)));
         tabPingIndicator = cfg.getBoolean("display.tab-ping-indicator", true);
 
         // Load Lag Guard
@@ -357,6 +385,11 @@ public final class IkarisConfig {
         lagGuardMobCapCleanup = cfg.getBoolean("lag-guard.mob-cap-cleanup", true);
         lagGuardMsptThreshold = Math.max(25.0, cfg.getDouble("lag-guard.mspt-threshold", 45.0));
         lagGuardRedstoneThrottle = cfg.getBoolean("lag-guard.redstone-throttle", false);
+        runawayShieldEnabled = cfg.getBoolean("lag-guard.runaway-shield-enabled", true);
+        runawayShieldMaxArrows = Math.max(16, cfg.getInt("lag-guard.runaway-shield-max-arrows", 120));
+        runawayShieldMaxItems = Math.max(32, cfg.getInt("lag-guard.runaway-shield-max-items", 250));
+        runawayShieldMaxTnt = Math.max(8, cfg.getInt("lag-guard.runaway-shield-max-tnt", 32));
+        runawayShieldMaxVehicles = Math.max(8, cfg.getInt("lag-guard.runaway-shield-max-vehicles", 48));
 
         // Load Logging
         auditEnabled = cfg.getBoolean("logging.audit-enabled", true);
@@ -561,6 +594,7 @@ public final class IkarisConfig {
         cfg.setComments("gameplay.bed-click-resets-phantoms", List.of("Right-clicking a bed in the Overworld resets phantom insomnia timer without sleeping."));
         cfg.setComments("gameplay.colored-signs", List.of("Translates & color codes on signs."));
         cfg.setComments("gameplay.death-coords-message", List.of("Privately whispers exact X, Y, Z & dimension to players when they die."));
+        cfg.setComments("gameplay.death-graves", List.of("Stores player death drops safely inside an owner-protected chest grave (overflow drops normally)."));
         cfg.setComments("gameplay.disable-bed-explosion", List.of("Prevents beds from exploding in the Nether and End."));
         cfg.setComments("gameplay.disable-creeper-grief", List.of("Prevents creeper explosions from breaking blocks."));
         cfg.setComments("gameplay.disable-crop-trampling", List.of("Prevents players and mobs from trampling farmland."));
@@ -572,9 +606,14 @@ public final class IkarisConfig {
         cfg.setComments("gameplay.ender-pearl-damage", List.of("Set to false to disable damage from ender pearls."));
         cfg.setComments("gameplay.fast-villager-restock", List.of("Resets villager trade uses immediately when interacted with."));
         cfg.setComments("gameplay.invisible-item-frames", List.of("Shift + Right-Click an item frame with Shears to toggle invisibility."));
+        cfg.setComments("gameplay.leash-villagers", List.of("Right-Click a villager with a Lead to leash and move them easily."));
+        cfg.setComments("gameplay.lock-item-frames", List.of("Shift + Right-Click an item frame with a Stick to lock/unlock rotation and popping."));
         cfg.setComments("gameplay.player-head-drops", List.of("Drops the victim's player head on PvP kills."));
         cfg.setComments("gameplay.remove-anvil-repair-cap", List.of("Removes the vanilla 39-level 'Too Expensive!' anvil limit."));
+        cfg.setComments("gameplay.right-click-harvest", List.of("Right-Click mature crops with an empty hand or hoe to harvest and auto-replant."));
         cfg.setComments("gameplay.silk-touch-spawners", List.of("Allows mining mob spawners with Silk Touch."));
+        cfg.setComments("gameplay.sit-on-stairs", List.of("Right-Click right-side-up stairs or bottom slabs with an empty hand to sit."));
+        cfg.setComments("gameplay.sleep-percentage", List.of("Percent of Overworld players sleeping required to skip night (0 = vanilla, 50 = half)."));
 
         cfg.setComments("lag-guard", List.of("",
                 "==========================================================",
@@ -587,6 +626,11 @@ public final class IkarisConfig {
         cfg.setComments("lag-guard.mob-cap-cleanup", List.of("Trims excess unnamed mobs above max-mobs-per-chunk during MSPT spikes."));
         cfg.setComments("lag-guard.mspt-threshold", List.of("MSPT threshold before Lag Guard protections activate."));
         cfg.setComments("lag-guard.redstone-throttle", List.of("Opt-in: cooldowns rapid redstone clocks during MSPT spikes (false by default for zero farm nerfs)."));
+        cfg.setComments("lag-guard.runaway-shield-enabled", List.of("Detects extreme single-chunk pile-ups (arrows/TNT/minecarts/items) and trims only that chunk."));
+        cfg.setComments("lag-guard.runaway-shield-max-arrows", List.of("Max arrows/projectiles allowed in a single chunk before excess is trimmed."));
+        cfg.setComments("lag-guard.runaway-shield-max-items", List.of("Max unnamed dropped item stacks allowed in a single chunk before excess is trimmed."));
+        cfg.setComments("lag-guard.runaway-shield-max-tnt", List.of("Max primed TNT entities allowed in a single chunk before excess is trimmed."));
+        cfg.setComments("lag-guard.runaway-shield-max-vehicles", List.of("Max empty, unnamed minecarts/boats allowed in a single chunk before excess is trimmed."));
 
         cfg.setComments("logging", List.of("",
                 "==========================================================",
@@ -731,6 +775,7 @@ public final class IkarisConfig {
     public static boolean bedClickResetsPhantoms() { return bedClickResetsPhantoms; }
     public static boolean coloredSigns() { return coloredSigns; }
     public static boolean deathCoordsMessage() { return deathCoordsMessage; }
+    public static boolean deathGraves() { return deathGraves; }
     public static boolean disableBedExplosion() { return disableBedExplosion; }
     public static boolean disableCreeperGrief() { return disableCreeperGrief; }
     public static boolean disableCropTrampling() { return disableCropTrampling; }
@@ -742,9 +787,14 @@ public final class IkarisConfig {
     public static boolean enderPearlDamage() { return enderPearlDamage; }
     public static boolean fastVillagerRestock() { return fastVillagerRestock; }
     public static boolean invisibleItemFrames() { return invisibleItemFrames; }
+    public static boolean leashVillagers() { return leashVillagers; }
+    public static boolean lockItemFrames() { return lockItemFrames; }
     public static boolean playerHeadDrops() { return playerHeadDrops; }
     public static boolean removeAnvilRepairCap() { return removeAnvilRepairCap; }
+    public static boolean rightClickHarvest() { return rightClickHarvest; }
     public static boolean silkTouchSpawners() { return silkTouchSpawners; }
+    public static boolean sitOnStairs() { return sitOnStairs; }
+    public static int sleepPercentage() { return sleepPercentage; }
     public static boolean tabPingIndicator() { return tabPingIndicator; }
 
     // Lag Guard Getters (A-Z)
@@ -754,6 +804,11 @@ public final class IkarisConfig {
     public static double lagGuardMsptThreshold() { return lagGuardMsptThreshold; }
     public static boolean lagGuardRedstoneThrottle() { return lagGuardRedstoneThrottle; }
     public static int maxMobsPerChunk() { return maxMobsPerChunk; }
+    public static boolean runawayShieldEnabled() { return runawayShieldEnabled; }
+    public static int runawayShieldMaxArrows() { return runawayShieldMaxArrows; }
+    public static int runawayShieldMaxItems() { return runawayShieldMaxItems; }
+    public static int runawayShieldMaxTnt() { return runawayShieldMaxTnt; }
+    public static int runawayShieldMaxVehicles() { return runawayShieldMaxVehicles; }
 
     // Logging Getters (A-Z)
     public static boolean auditChatLog() { return auditChatLog; }

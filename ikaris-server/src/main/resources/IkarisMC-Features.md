@@ -1,4 +1,4 @@
-# IkarisMC 1.2.0 — Feature & Config Reference
+# IkarisMC 1.2.3 — Feature & Config Reference
 
 **Base:** Leaf `ver/26.3` (Minecraft 26.3, Java 25, Paperweight). **Goals:** maximum stable TPS, full Paper/Leaf plugin compatibility (EssentialsX, ClearLag, Vulcan, GrimAC, SkinsRestorer, Chunky), and no changes to vanilla farm mechanics.
 

@@ -130,6 +130,10 @@ public final class IkarisServerHooks implements Listener {
         IkarisWatchdog.start();
         IkarisPerformanceMonitor.start();
         IkarisNetworkManager.onBootAsync();
+        com.ikaris.core.network.IkarisMetricsServer.setDimensionToggleHandler((dim, enabled) -> {
+            World.Environment env = "nether".equals(dim) ? World.Environment.NETHER : World.Environment.THE_END;
+            return com.ikaris.gameplay.IkarisDimensionManager.setEnabled(env, enabled);
+        });
         IkarisAPI.setProvider(new IkarisAPI.Provider() {
             @Override public String version() { return IkarisBrand.VERSION; }
             @Override public String brand() { return IkarisBrand.SERVER_BRAND; }
@@ -222,6 +226,7 @@ public final class IkarisServerHooks implements Listener {
         IkarisAuditLogger.register(plugin);
         IkarisLagGuard.register(plugin);
         IkarisGameplayManager.register(plugin);
+        com.ikaris.gameplay.IkarisVanillaPlus.register(plugin);
         com.ikaris.gameplay.IkarisDimensionManager.register(plugin);
         IkarisNetworkManager.register(plugin);
         IkarisAntiCheatBridge.register(plugin);
@@ -417,6 +422,24 @@ public final class IkarisServerHooks implements Listener {
             }
             com.ikaris.core.network.IkarisMetricsServer.updateCachedWorldStats(
                     curTps, avgMspt, Bukkit.getOnlinePlayers().size(), chunksNow, entitiesNow);
+            boolean dashHealthy = curTps >= 19.0D && avgMspt < 35.0D;
+            String dashHotspot = dashHealthy ? "None (healthy)" : IkarisPerformanceMonitor.lastHotspot();
+            var shieldSnap = com.ikaris.entity.IkarisLagShield.snapshot();
+            List<com.ikaris.core.network.IkarisMetricsServer.PlayerEntry> pEntries = new ArrayList<>();
+            int pCap = 0;
+            for (Player pl : Bukkit.getOnlinePlayers()) {
+                if (pl == null || !pl.isOnline()) continue;
+                pEntries.add(new com.ikaris.core.network.IkarisMetricsServer.PlayerEntry(pl.getName(), Math.max(0, pl.getPing())));
+                if (++pCap >= 50) break;
+            }
+            com.ikaris.core.network.IkarisMetricsServer.updateCachedDashboardContext(
+                    dashHotspot,
+                    com.ikaris.gameplay.IkarisDimensionManager.allowNether(),
+                    com.ikaris.gameplay.IkarisDimensionManager.allowEnd(),
+                    shieldSnap.totalAlerts(),
+                    shieldSnap.totalTrimmed(),
+                    shieldSnap.lastAlert(),
+                    pEntries);
             com.ikaris.core.network.IkarisChunkPacer.updateFromLive(
                     IkarisProfiles.resolve(IkarisConfig.performanceProfile()), avgMspt);
             if (snap.samples() > 0) {
@@ -452,6 +475,7 @@ public final class IkarisServerHooks implements Listener {
         IkarisPerformanceMonitor.onTick();
         IkarisEntityManager.tick();
         IkarisLagGuard.tick();
+        com.ikaris.entity.IkarisLagShield.tick();
         IkarisAdaptiveScaler.tick();
     }
 
@@ -472,12 +496,15 @@ public final class IkarisServerHooks implements Listener {
         TPS_BARS.clear();
         IkarisAutoRestart.clearBar();
         IkarisNetworkManager.onShutdown();
+        com.ikaris.core.network.IkarisMetricsServer.setDimensionToggleHandler(null);
         com.ikaris.core.network.IkarisMetricsServer.stop();
         com.ikaris.core.network.IkarisChunkPacer.reset();
         com.ikaris.core.concurrent.IkarisPluginProfiler.shutdown();
         IkarisWatchdog.stop();
         IkarisEntityManager.clear();
         IkarisLagGuard.clear();
+        com.ikaris.entity.IkarisLagShield.clear();
+        com.ikaris.gameplay.IkarisVanillaPlus.clear();
         com.ikaris.gameplay.IkarisDimensionManager.clear();
         com.ikaris.core.concurrent.IkarisEntityTimings.clear();
         com.ikaris.core.concurrent.IkarisEntityBudget.reset();

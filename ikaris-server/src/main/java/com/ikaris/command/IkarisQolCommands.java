@@ -125,10 +125,12 @@ public final class IkarisQolCommands {
                     String pingSummary = pingSnap.players() > 0
                             ? String.format(" | Ping: avg %.0fms, p95 %dms, jitter %.1fms", pingSnap.avgMs(), pingSnap.p95Ms(), pingSnap.avgJitterMs())
                             : "";
+                    var shield = com.ikaris.entity.IkarisLagShield.snapshot();
                     sender.sendMessage(ChatColor.GRAY + String.format(
-                            "Profile: %s | Governor level: %d/3 | Chunk timing: %s | Heap max: %d MB%s%s",
+                            "Profile: %s | Governor level: %d/3 | Chunk timing: %s | Lag Shield: %d/%d | Heap max: %d MB%s%s",
                             tier == null ? "custom" : tier.id(), com.ikaris.core.concurrent.IkarisAdaptiveScaler.pressureLevel(),
                             com.ikaris.core.concurrent.IkarisChunkTimings.isSampling() ? "sampling" : "idle",
+                            shield.totalAlerts(), shield.totalTrimmed(),
                             Runtime.getRuntime().maxMemory() / (1024L * 1024L), pingSummary, pluginSummary));
                     return true;
                 }

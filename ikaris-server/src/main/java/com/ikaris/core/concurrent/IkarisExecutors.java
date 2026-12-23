@@ -129,8 +129,9 @@ public final class IkarisExecutors {
         try {
             executor.execute(() -> {
                 try {
-                    future.complete(task.get());
+                    T result = task.get();
                     COMPLETED_COMPUTE.incrementAndGet();
+                    future.complete(result);
                 } catch (Throwable throwable) {
                     future.completeExceptionally(throwable);
                 }
@@ -299,14 +300,19 @@ public final class IkarisExecutors {
         CompletableFuture<Void> future = new CompletableFuture<>();
         try {
             pool.execute(() -> {
+                Throwable failure = null;
                 try {
                     task.run();
-                    future.complete(null);
                 } catch (Throwable throwable) {
-                    future.completeExceptionally(throwable);
+                    failure = throwable;
                 } finally {
                     IO_ACTIVE.decrementAndGet();
                     IO_PERMITS.release();
+                }
+                if (failure == null) {
+                    future.complete(null);
+                } else {
+                    future.completeExceptionally(failure);
                 }
             });
         } catch (RejectedExecutionException rejected) {

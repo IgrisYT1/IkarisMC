@@ -146,7 +146,7 @@ public class IdCheck {
             ok(line.length() == width, "aligned row width: " + line.length() + " != " + width + " -> " + line);
         }
         String joined = String.join("\\n", plain);
-        ok(joined.contains("IkarisMC v1.2.0"), "banner version");
+        ok(joined.contains("IkarisMC v1.2.3"), "banner version");
         ok(joined.contains("Made By IgrisGaming"), "banner creator");
         ok(joined.contains("Local / Dedicated"), "banner host mode");
 
@@ -158,7 +158,7 @@ public class IdCheck {
         ok(String.join("\\n", shut).contains("1h 2m 3s"), "uptime formatting");
 
         String crash = IkarisIdentity.crashReportDetails();
-        ok(crash.contains("IkarisMC 1.2.0") && crash.contains("Made By IgrisGaming") && crash.contains("Smoothness: 99/100"),
+        ok(crash.contains("IkarisMC 1.2.3") && crash.contains("Made By IgrisGaming") && crash.contains("Smoothness: 99/100"),
                 "crash details: " + crash);
         System.out.println("IkarisIdentity checks passed");
     }

@@ -1,4 +1,4 @@
-# Plugin Compatibility Matrix — IkarisMC 1.2.0
+# Plugin Compatibility Matrix — IkarisMC 1.2.3
 
 IkarisMC is the main non-Folia plugin server built on **Leaf `ver/26.3` (Java 25, Paperweight)**. It preserves the full Paper/Leaf plugin API, main-thread world ticking, packet ordering, and vanilla farm mechanics.
 

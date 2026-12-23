@@ -250,7 +250,7 @@ jobs:
 
           API_JAR="$(find leaf-api/build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*sources*' ! -name '*javadoc*' -printf '%s %p\n' 2>/dev/null | sort -nr | head -n1 | cut -d' ' -f2- || true)"
           if [[ -n "$API_JAR" && -f "$API_JAR" ]]; then
-            cp "$API_JAR" ../dist/ikaris-api-1.2.0.jar
+            cp "$API_JAR" ../dist/ikaris-api-1.2.3.jar
           else
             echo "ERROR: No publishable leaf-api JAR was produced." >&2
             find leaf-api/build/libs -maxdepth 1 -type f -printf '%p (%s bytes)\n' || true
@@ -258,7 +258,7 @@ jobs:
           fi
 
           test -s ../dist/ikaris-server.jar
-          test -s ../dist/ikaris-api-1.2.0.jar
+          test -s ../dist/ikaris-api-1.2.3.jar
           echo "Build outputs:"
           ls -lh ../dist/
 
