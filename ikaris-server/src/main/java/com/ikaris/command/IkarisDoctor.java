@@ -72,7 +72,7 @@ final class IkarisDoctor {
             findings.add(info("enable-rcon=true: make sure rcon.port is firewalled and uses a strong unique password."));
         }
         if (IkarisConfig.autoRestartHours() > 0 && !"1".equals(System.getenv("IKARIS_RESTART"))) {
-            findings.add(warn("performance.auto-restart-hours only stops the server. Start it with IKARIS_RESTART=1 (launch/start.sh or start.bat) or a panel that restarts on exit."));
+            findings.add(info("performance.auto-restart-hours stops the server cleanly; pair it with a hosting panel or wrapper script that restarts on exit."));
         }
         if (IkarisConfig.asyncPathfinding() && cpus <= 2) {
             findings.add(info("Async pathfinding is automatically disabled on " + cpus + " CPU(s); that is intended."));

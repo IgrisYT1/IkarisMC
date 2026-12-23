@@ -1,13 +1,14 @@
 # Running IkarisMC on a Low-End Host
 
-## 1. Start with the launcher
-`launch/start.sh` (or `start.bat`) detects the CPU quota and memory limit and chooses:
+## 1. Start with Java 25+
+Like Paper, Purpur, and Leaf, run `ikaris-server.jar` directly with Java 25+ (or upload it to your hosting panel):
 
-- **1 core:** SerialGC. **2+ cores:** tuned G1 with GC threads capped so they do not starve the tick thread.
-- **Heap:** memory minus max(768 MB, 25%). Override with `IKARIS_RAM=3G ./start.sh`.
-- **Java 25 compact object headers** (roughly 10–20% less heap for entities and chunks).
-- **`--nogui`**: the Swing console costs CPU and RAM.
-- **Auto-restart:** Off by default on both systems. On Windows, set `IKARIS_RESTART=1` in the environment before opening `start.bat`. On Unix, `IKARIS_RESTART=1 ./start.sh` relaunches the server after `performance.auto-restart-hours` or a crash (create a file named `stop` to end the loop).
+- **Recommended baseline:** `java -Xms2G -Xmx2G -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=130 -XX:+UseCompactObjectHeaders -jar ikaris-server.jar --nogui`
+- **1 core:** use `-XX:+UseSerialGC` instead of G1GC.
+- **Heap:** leave `max(768 MB, 25%)` free for the OS/container. Run `/ikaris tune jvm` in-game for flags matched to your machine.
+- **Java 25 compact object headers** (`-XX:+UseCompactObjectHeaders`, roughly 10–20% less heap for entities and chunks).
+- **`--nogui`:** skips the Swing console to save CPU and RAM.
+- **Auto-restart:** `performance.auto-restart-hours` cleanly stops the server — use a hosting panel or your own restart wrapper to bring it back up.
 
 ## 2. Let the profile configure the server
 Keep `performance.profile: auto` in `ikaris/ikaris.yml`. The first boot writes the tested values and logs a warning: **restart once**. Afterwards the files are yours; set `custom` to stop all management.

@@ -5,6 +5,7 @@ Newest first. Builds are source overlays: a full Paperweight/Leaf build and plug
 ## 1.2.0
 
 - **Version bump:** promoted the full v4–v8 upgrade suite (signature smooth-TPS engines, `IkarisNmsHooks` Leaf tick-loop wiring, anti-bufferbloat chunk pacing, opt-in plugin-lag attribution, schema migrator `config-version: 8`, `/ikaris host` local-host multiplayer with LAN broadcast & IGDv2/CGNAT UPnP, `/ikaris tune`, optional Prometheus/JSON metrics endpoint, smart hotspot filtering, `/ikaris ping`, universal two-way `server-yamls.*` mirror, and CI headless boot smoke test) to **IkarisMC `1.2.0`**.
+- **Removed bundled launch scripts (`launch/start.bat`, `launch/start.sh`, `tests/launcher.py`):** matches Paper, Purpur, and Leaf releases by shipping the server jar directly (run `/ikaris tune jvm` for tailored Java 25 flags).
 
 ### Inbuilt Local-Host Multiplayer & Normal-Host Safety (v8)
 - **LAN World Auto-Discovery (`IkarisLanBroadcaster`, `network.lan-broadcast: false`):**

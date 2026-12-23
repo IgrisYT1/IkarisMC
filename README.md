@@ -53,11 +53,17 @@ Experimental options (`parallel-world-ticking`, `optimize-non-flush-packet-sendi
 
 The script clones the pinned Leaf branch, applies its patches, injects the IkarisMC sources and builds `dist/ikaris-server.jar` and `dist/ikaris-api-1.2.0.jar`. It fails clearly if either jar is missing. A build needs network access to GitHub and the upstream Gradle dependencies.
 
-GitHub Actions builds both jars on every push to `main`/`master` or manual dispatch, runs **all 11 automated verification suites**, and performs a **headless boot smoke test** (booting `ikaris-server.jar --nogui`, executing `/ikaris` diagnostics, verifying `config-version`, and checking clean shutdown). Pushing a tag such as `v1.2.0` publishes both jars to GitHub Releases.
+GitHub Actions builds both jars on every push to `main`/`master` or manual dispatch, runs **all 10 automated verification suites**, and performs a **headless boot smoke test** (booting `ikaris-server.jar --nogui`, executing `/ikaris` diagnostics, verifying `config-version`, and checking clean shutdown). Pushing a tag such as `v1.2.0` publishes both jars to GitHub Releases.
 
 ## Run
 
-Use `launch/start.sh` (Linux/macOS) or `launch/start.bat` (Windows). They pick heap size and GC flags from the machine. See [`docs/LOW-END-GUIDE.md`](docs/LOW-END-GUIDE.md).
+Like Paper, Purpur, and Leaf, IkarisMC ships the server jar directly (no bundled start scripts). Start with Java 25+:
+
+```bash
+java -Xms2G -Xmx2G -XX:+UseG1GC -XX:+UseCompactObjectHeaders -jar ikaris-server.jar --nogui
+```
+
+Run `/ikaris tune jvm` once online for exact flags matched to your host's RAM and CPU. On Windows desktop you can also double-click `ikaris-server.jar` to open the dark GUI. On first launch, QuantumLeaper creates `config/leaf-loader.yml` and asks you to start once more. See [`docs/LOW-END-GUIDE.md`](docs/LOW-END-GUIDE.md).
 
 ## Upstream
 

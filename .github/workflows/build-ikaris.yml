@@ -39,7 +39,6 @@ jobs:
           python3 tests/config_and_yaml.py
           python3 tests/ping_and_hotspots.py
           python3 tests/v7_features.py
-          python3 tests/launcher.py
 
       - name: Clone Winds-Studio/Leaf (ver/26.3)
         run: |
@@ -226,7 +225,6 @@ jobs:
             exit 1
           fi
 
-          if [ -d "$GITHUB_WORKSPACE/launch" ]; then cp "$GITHUB_WORKSPACE"/launch/* ../dist/; fi
           test -s ../dist/ikaris-server.jar
           test -s ../dist/ikaris-api-1.2.0.jar
           echo "Build outputs:"

@@ -233,7 +233,6 @@ try {
         throw "No publishable Leaf API JAR was produced in $apiLibDir."
     }
     Copy-Item -Force $apiJar.FullName "../dist/ikaris-api-1.2.0.jar"
-    if (Test-Path (Join-Path $Root "launch")) { Copy-Item -Recurse -Force (Join-Path $Root "launch/*") "../dist/" }
 
     $serverOutput = Join-Path $Root "dist/ikaris-server.jar"
     $apiOutput = Join-Path $Root "dist/ikaris-api-1.2.0.jar"
