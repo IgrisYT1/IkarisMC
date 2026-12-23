@@ -29,6 +29,7 @@ public final class IkarisTickProfiler {
     private static int sampleCount = 0;
     private static long totalTicksRecorded = 0L;
     private static volatile double lastTickMs = 0.0D;
+    private static volatile double liveAvgMspt = 0.0D;
     private static volatile long lastSpikeNanos = 0L;
     private static volatile Snapshot cachedSnapshot = Snapshot.EMPTY;
     private static int ticksSinceSnapshot = 0;
@@ -63,7 +64,44 @@ public final class IkarisTickProfiler {
 
     private IkarisTickProfiler() {}
 
-    /** Hot path called once per server tick with {@link System#nanoTime()}. Zero heap allocations. */
+    /**
+     * Records a batch of real per-tick CPU durations in nanoseconds (e.g. Paper/Leaf's
+     * {@code Bukkit.getTickTimes()} 5-second window) rather than wall-clock sleep intervals,
+     * so a healthy 20 TPS server (~50 ms interval, ~2 ms CPU work) is accurately measured.
+     */
+    public static void recordBatchNanos(long[] durationsNanos) {
+        if (durationsNanos == null || durationsNanos.length == 0) return;
+        int added = 0;
+        synchronized (SNAPSHOT_LOCK) {
+            for (long d : durationsNanos) {
+                if (d <= 0L || d > MAX_PLAUSIBLE_GAP_NANOS) continue;
+                RING[writeIndex] = d;
+                writeIndex = (writeIndex + 1) % WINDOW_TICKS;
+                if (sampleCount < WINDOW_TICKS) sampleCount++;
+                totalTicksRecorded++;
+                lastTickMs = d / 1_000_000.0D;
+                if (d > SPIKE_THRESHOLD_NANOS) lastSpikeNanos = d;
+                added++;
+            }
+        }
+        if (added > 0) {
+            ticksSinceSnapshot = 0;
+            recomputeSnapshot();
+        }
+    }
+
+    /** Updates the live 5-second average CPU MSPT from {@code Bukkit.getAverageTickTime()}. */
+    public static void updateLiveAvgMspt(double avgMspt) {
+        if (avgMspt >= 0.0D && Double.isFinite(avgMspt)) {
+            liveAvgMspt = avgMspt;
+        }
+    }
+
+    public static double liveAvgMspt() {
+        return liveAvgMspt;
+    }
+
+    /** Hot path for wall-clock duration recording (kept for direct callers/tests). */
     public static void recordTick() {
         recordTickNanos(System.nanoTime());
     }
@@ -80,7 +118,7 @@ public final class IkarisTickProfiler {
         recordIntervalNanos(delta);
     }
 
-    /** Directly records a single tick interval duration in nanoseconds. Zero heap allocations. */
+    /** Directly records a single tick CPU duration in nanoseconds. Zero heap allocations. */
     public static void recordIntervalNanos(long intervalNanos) {
         if (intervalNanos <= 0L || intervalNanos > MAX_PLAUSIBLE_GAP_NANOS) return;
         synchronized (SNAPSHOT_LOCK) {
@@ -135,6 +173,7 @@ public final class IkarisTickProfiler {
             sampleCount = 0;
             totalTicksRecorded = 0L;
             lastTickMs = 0.0D;
+            liveAvgMspt = 0.0D;
             lastSpikeNanos = 0L;
             ticksSinceSnapshot = 0;
             cachedSnapshot = Snapshot.EMPTY;

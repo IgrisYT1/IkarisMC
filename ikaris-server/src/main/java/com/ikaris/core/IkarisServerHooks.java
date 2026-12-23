@@ -373,8 +373,16 @@ public final class IkarisServerHooks implements Listener {
     }
 
     public static void onServerTick() {
-        com.ikaris.core.concurrent.IkarisTickProfiler.recordTick();
         com.ikaris.core.concurrent.IkarisTickBudget.onTick();
+        long tickNo = com.ikaris.core.concurrent.IkarisTickBudget.tickNumber();
+        if (tickNo % 100L == 0L) {
+            // Pull exact per-tick CPU durations (Paper/Leaf 5-second window = 100 ticks at 20 TPS),
+            // NOT tick-to-tick sleep intervals (which are always 50.0 ms on a healthy 20 TPS server).
+            com.ikaris.core.concurrent.IkarisTickProfiler.recordBatchNanos(Bukkit.getTickTimes());
+        }
+        if (tickNo % 20L == 0L) {
+            com.ikaris.core.concurrent.IkarisTickProfiler.updateLiveAvgMspt(Bukkit.getAverageTickTime());
+        }
         IkarisWatchdog.beat();
         // Phase-staggered 1s housekeeping slots: no two subsystems share the same tick.
         if (com.ikaris.core.concurrent.IkarisTickBudget.shouldRunPhase(20, com.ikaris.core.concurrent.IkarisTickBudget.PHASE_TIMINGS)) {
@@ -406,7 +414,7 @@ public final class IkarisServerHooks implements Listener {
                     IkarisProfiles.resolve(IkarisConfig.performanceProfile()), avgMspt);
             if (snap.samples() > 0) {
                 com.ikaris.core.concurrent.IkarisEntityBudget.update(
-                        snap.p95Ms(), snap.jitterMs(), com.ikaris.core.concurrent.IkarisBurstGuard.isBurstActive());
+                        Math.max(snap.p95Ms(), avgMspt), snap.jitterMs(), com.ikaris.core.concurrent.IkarisBurstGuard.isBurstActive());
             }
             // Opt-in richer Discord alerts (memory leak suspect & sustained high ping/jitter)
             if (IkarisConfig.discordWebhookEnabled() && IkarisConfig.discordWebhookMemoryLeakAlerts()) {

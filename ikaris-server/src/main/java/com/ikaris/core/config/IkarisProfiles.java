@@ -32,6 +32,9 @@ public final class IkarisProfiles {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(IkarisProfiles.class);
     private static final Path MARKER = Path.of("ikaris", ".profile-applied");
+    private static final String PROFILE_REV = "v2";
+    private static final double VANILLA_ITEM_MERGE_RADIUS = 0.5;
+    private static final double VANILLA_EXP_MERGE_RADIUS = -1.0;
     private static final long GIB = 1024L * 1024L * 1024L;
 
     public enum Tier {
@@ -78,7 +81,22 @@ public final class IkarisProfiles {
                 IkarisCpuBudgetManager.availableProcessors(), Runtime.getRuntime().maxMemory() / (1024L * 1024L));
 
         String applied = readMarker();
-        if (tier.id().equals(applied)) return false;
+        String expectedMarker = markerValue(tier);
+        if (expectedMarker.equals(applied)) return false;
+
+        // One-time safe upgrade from old unversioned profile markers: only revert the old
+        // aggressive merge-radius defaults so custom admin edits in other keys stay intact.
+        if (tier.id().equals(applied)) {
+            File spigot = new File("spigot.yml");
+            if (!spigot.exists()) return false;
+            boolean migrated = migrateLegacyMergeRadius(spigot, tier);
+            writeMarker(expectedMarker);
+            if (migrated) {
+                LOGGER.warn("Reset legacy IkarisMC merge-radius defaults in spigot.yml back to vanilla "
+                        + "(item: 0.5, exp: -1). Restart once for it to take effect.");
+            }
+            return migrated;
+        }
 
         // Upstream files are generated before this hook runs; if any is missing, retry on the next boot.
         File spigot = new File("spigot.yml");
@@ -96,7 +114,7 @@ public final class IkarisProfiles {
         changed |= apply(paperGlobal, paperGlobalValues(tier));
         changed |= apply(spigot, spigotValues(tier));
         boolean ikarisChanged = apply(new File("ikaris", "ikaris.yml"), ikarisValues(tier));
-        writeMarker(tier.id());
+        writeMarker(expectedMarker);
 
         if (ikarisChanged) IkarisConfig.load();
         if (changed || ikarisChanged) {
@@ -189,14 +207,13 @@ public final class IkarisProfiles {
         return m;
     }
 
-    /** spigot.yml, world-settings.default.*  (does not touch redstone, hoppers, mob caps or growth) */
+    /** spigot.yml, world-settings.default.*  (does not touch redstone, hoppers, mob caps, growth, or item merging) */
     private static Map<String, Object> spigotValues(Tier tier) {
         Map<String, Object> m = new LinkedHashMap<>();
         String d = "world-settings.default.";
         switch (tier) {
             case LOW_END -> {
-                m.put(d + "merge-radius.item", 3.5);
-                m.put(d + "merge-radius.exp", 4.0);
+                m.put(d + "merge-radius.item", VANILLA_ITEM_MERGE_RADIUS);
                 m.put(d + "entity-activation-range.animals", 16);
                 m.put(d + "entity-activation-range.monsters", 24);
                 m.put(d + "entity-activation-range.raiders", 32);
@@ -208,8 +225,7 @@ public final class IkarisProfiles {
                 m.put(d + "entity-tracking-range.other", 48);
             }
             case BALANCED -> {
-                m.put(d + "merge-radius.item", 3.0);
-                m.put(d + "merge-radius.exp", 3.5);
+                m.put(d + "merge-radius.item", VANILLA_ITEM_MERGE_RADIUS);
                 m.put(d + "entity-activation-range.animals", 24);
                 m.put(d + "entity-activation-range.monsters", 28);
                 m.put(d + "entity-tracking-range.animals", 40);
@@ -218,6 +234,48 @@ public final class IkarisProfiles {
             case HIGH_END -> { /* upstream defaults */ }
         }
         return m;
+    }
+
+    private static String markerValue(Tier tier) {
+        return tier.id() + ":" + PROFILE_REV;
+    }
+
+    private static boolean migrateLegacyMergeRadius(File spigot, Tier tier) {
+        Double oldItem = switch (tier) {
+            case LOW_END -> 3.5;
+            case BALANCED -> 3.0;
+            case HIGH_END -> null;
+        };
+        Double oldExp = switch (tier) {
+            case LOW_END -> 4.0;
+            case BALANCED -> 3.5;
+            case HIGH_END -> null;
+        };
+        if (oldItem == null && oldExp == null) return false;
+        try {
+            YamlConfiguration cfg = YamlConfiguration.loadConfiguration(spigot);
+            boolean changed = false;
+            String itemKey = "world-settings.default.merge-radius.item";
+            String expKey = "world-settings.default.merge-radius.exp";
+            if (oldItem != null && sameValue(cfg.get(itemKey), oldItem)) {
+                cfg.set(itemKey, VANILLA_ITEM_MERGE_RADIUS);
+                changed = true;
+            }
+            if (oldExp != null && sameValue(cfg.get(expKey), oldExp)) {
+                cfg.set(expKey, (int) VANILLA_EXP_MERGE_RADIUS);
+                changed = true;
+            }
+            if (changed) {
+                Path target = spigot.toPath();
+                Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+                cfg.save(tmp.toFile());
+                moveAtomically(tmp, target);
+            }
+            return changed;
+        } catch (IOException | RuntimeException ex) {
+            LOGGER.warn("Could not migrate legacy merge-radius in {}: {}", spigot.getPath(), ex.getMessage());
+            return false;
+        }
     }
 
     // ---- helpers ---------------------------------------------------------------------------------

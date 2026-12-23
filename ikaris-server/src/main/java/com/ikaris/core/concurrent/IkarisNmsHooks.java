@@ -55,7 +55,8 @@ public final class IkarisNmsHooks {
     public static int goalSelectorRate(int defaultRate) {
         if (!IkarisConfig.goalSelectorThrottling()) return defaultRate;
         IkarisTickProfiler.Snapshot snap = IkarisTickProfiler.cached();
-        double p95 = snap.samples() > 0 ? snap.p95Ms() : IkarisTickProfiler.lastTickMs();
+        double liveAvg = IkarisTickProfiler.liveAvgMspt();
+        double p95 = snap.samples() > 0 ? Math.max(snap.p95Ms(), liveAvg) : liveAvg;
         return adaptiveGoalSelectorRate(defaultRate, p95, IkarisBurstGuard.isBurstActive());
     }
 

@@ -126,6 +126,26 @@ public class Check {
         ok(IkarisBurstGuard.isBurstActiveAt(6500L), "chunk delta >=64 triggers burst");
         ok(IkarisBurstGuard.lastReason().contains("Chunk"), "chunk reason recorded");
 
+        // 5. Real CPU MSPT batch recording (Paper/Leaf 5s getTickTimes() window)
+        IkarisTickProfiler.reset();
+        long[] idleBatch = new long[100];
+        for (int i = 0; i < 80; i++) idleBatch[i] = (2_000_000L + (i % 3) * 1_000_000L); // 2-4 ms CPU work
+        // remaining 20 slots are 0L (warm-up / unfilled) and must be skipped
+        IkarisTickProfiler.recordBatchNanos(idleBatch);
+        IkarisTickProfiler.updateLiveAvgMspt(3.0);
+        IkarisTickProfiler.Snapshot idle = IkarisTickProfiler.snapshot();
+        ok(idle.samples() == 80, "skips 0L warm-up slots in batch, got " + idle.samples());
+        ok(idle.p95Ms() < 10.0, "idle batch p95 < 10ms, got " + idle.p95Ms());
+        ok(idle.spikesOver50Ms() == 0, "idle batch has 0 spikes");
+        ok(idle.smoothnessScore() >= 95, "idle batch smoothness >= 95, got " + idle.smoothnessScore());
+        ok(Math.abs(IkarisTickProfiler.liveAvgMspt() - 3.0) < 0.001, "liveAvgMspt tracks 3.0ms");
+        ok(Math.abs(IkarisTickBudget.computeScale(Math.max(idle.p95Ms(), IkarisTickProfiler.liveAvgMspt()), idle.jitterMs(), false, false) - 1.0) < 0.001,
+                "tick budget stays 100% on healthy idle server");
+
+        // Regression: IkarisTickProfiler.reset() clears liveAvgMspt too
+        IkarisTickProfiler.reset();
+        ok(IkarisTickProfiler.liveAvgMspt() == 0.0, "reset clears liveAvgMspt");
+
         System.out.println("Signature engines passed");
     }
 }
@@ -133,3 +153,10 @@ public class Check {
     files = [str(f) for f in p.rglob('*.java')]
     subprocess.run(['javac', *files], cwd=p, check=True)
     subprocess.run(['java', '-ea', 'com.ikaris.core.concurrent.Check'], cwd=p, check=True)
+
+hooks_src = (root / 'ikaris-server/src/main/java/com/ikaris/core/IkarisServerHooks.java').read_text(encoding='utf-8')
+assert 'recordBatchNanos(Bukkit.getTickTimes())' in hooks_src, 'IkarisServerHooks must feed real CPU tick times via recordBatchNanos'
+assert 'updateLiveAvgMspt(Bukkit.getAverageTickTime())' in hooks_src, 'IkarisServerHooks must feed live avg MSPT'
+assert 'IkarisTickProfiler.recordTick()' not in hooks_src, 'IkarisServerHooks must not measure wall-clock tick-start intervals via recordTick()'
+print('IkarisServerHooks MSPT wiring check passed')
+

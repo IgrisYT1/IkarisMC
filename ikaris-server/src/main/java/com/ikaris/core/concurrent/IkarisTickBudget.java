@@ -29,7 +29,8 @@ public final class IkarisTickBudget {
         tickNumber++;
         if (tickNumber % 5L != 0L) return; // recalculate 4x/second (ultra-cheap)
         IkarisTickProfiler.Snapshot snap = IkarisTickProfiler.cached();
-        double p95 = snap.samples() > 0 ? snap.p95Ms() : IkarisTickProfiler.lastTickMs();
+        double liveAvg = IkarisTickProfiler.liveAvgMspt();
+        double p95 = snap.samples() > 0 ? Math.max(snap.p95Ms(), liveAvg) : liveAvg;
         boolean burst = IkarisBurstGuard.isBurstActive();
         boolean memPressure = IkarisMemoryGuard.isPressureHigh();
         scaleFactor = computeScale(p95, snap.jitterMs(), burst, memPressure);

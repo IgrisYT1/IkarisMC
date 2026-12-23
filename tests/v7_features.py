@@ -45,6 +45,10 @@ assert 'getMinBlockX() >> 4' in patch0005 and 'getMinBlockZ() >> 4' in patch0005
 assert 'chunk-loading-basic.player-max-chunk-send-rate' in profiles_src
 assert 'chunk-loading-advanced.player-max-concurrent-chunk-loads' in profiles_src
 assert 'chunk-loading-advanced.player-max-concurrent-chunk-generates' in profiles_src
+assert 'VANILLA_ITEM_MERGE_RADIUS = 0.5' in profiles_src, 'IkarisProfiles must keep vanilla 0.5 item merge radius'
+assert 'm.put(d + "merge-radius.item", VANILLA_ITEM_MERGE_RADIUS)' in profiles_src
+assert 'm.put(d + "merge-radius.exp"' not in profiles_src, 'IkarisProfiles must not override vanilla exp merge radius'
+assert 'migrateLegacyMergeRadius' in profiles_src, 'IkarisProfiles must safely migrate legacy aggressive merge-radius values'
 assert 'Headless Boot Smoke Test' in ci_src, 'CI must include headless boot smoke test'
 assert 'tickNonPassenger0' in ci_src and 'tickNonPassenger0' in ps_src, 'both CI and setup-ikaris.ps1 must wrap tickNonPassenger'
 assert (root / 'docs/PLUGIN-COMPATIBILITY.md').is_file(), 'docs/PLUGIN-COMPATIBILITY.md missing'

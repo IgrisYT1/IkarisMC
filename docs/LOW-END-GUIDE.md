@@ -21,7 +21,7 @@ The `low-end` profile changes only:
 | `config/paper-global.yml` | `misc.max-joins-per-tick: 2` |
 | `config/paper-world-defaults.yml` | `environment.optimize-explosions`, `chunks.max-auto-save-chunks-per-tick: 6` |
 | `ikaris/ikaris.yml` | view 8 / simulation 6 maximum, floors 4 / 3, degrade thresholds 35 / 43 / 27 ms |
-| `spigot.yml` | item/exp merge radius, activation ranges (animals, monsters, raiders, flying, villagers), tracking ranges |
+| `spigot.yml` | activation ranges (animals, monsters, raiders, flying, villagers), tracking ranges (keeps vanilla `merge-radius`: `item: 0.5`, `exp: -1`) |
 
 ## 3. Settings to apply yourself
 - `server.properties`: `network-compression-threshold=256` (or `-1` behind a proxy on the same machine).
