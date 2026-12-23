@@ -23,6 +23,9 @@ import java.util.Set;
  */
 public final class IkarisConfig {
 
+    // Schema version
+    private static volatile int configVersion = IkarisConfigMigrator.CURRENT_VERSION;
+
     // Alerts (A-Z)
     private static volatile boolean altAccountDiscordAlerts = true;
     private static volatile String altAccountDiscordWebhookUrl = "";
@@ -30,6 +33,9 @@ public final class IkarisConfig {
     private static volatile String anticheatDiscordWebhookUrl = "";
     private static volatile int anticheatMinVl = 5;
     private static volatile boolean discordWebhookEnabled = false;
+    private static volatile boolean discordWebhookHighPingAlerts = false;
+    private static volatile int discordWebhookHighPingMs = 150;
+    private static volatile boolean discordWebhookMemoryLeakAlerts = true;
     private static volatile boolean discordWebhookTpsAlerts = false;
     private static volatile double discordWebhookTpsThreshold = 18.0;
     private static volatile String discordWebhookUrl = "";
@@ -77,6 +83,11 @@ public final class IkarisConfig {
 
     // Network (A-Z)
     private static volatile boolean autoUpnp = false;
+    private static volatile boolean lanBroadcast = false;
+    private static volatile String metricsBind = "127.0.0.1";
+    private static volatile boolean metricsEnabled = false;
+    private static volatile int metricsPort = 9100;
+    private static volatile String metricsToken = "";
 
     private static volatile YamlConfiguration lastLoadedConfig = new YamlConfiguration();
 
@@ -110,6 +121,7 @@ public final class IkarisConfig {
     private static volatile boolean fastRandom = true;
     private static volatile boolean goalSelectorThrottling = true;
     private static volatile boolean optimizePathFollow = true;
+    private static volatile boolean pluginLagAttribution = false;
     private static volatile boolean sensorThrottling = true;
     private static volatile boolean simdMapRendering = true;
     private static volatile boolean skipEmptyEventChecks = true;
@@ -147,6 +159,11 @@ public final class IkarisConfig {
         if (!dir.exists()) dir.mkdirs();
         File file = new File(dir, "ikaris.yml");
         YamlConfiguration cfg = file.exists() ? YamlConfiguration.loadConfiguration(file) : new YamlConfiguration();
+        if (file.exists()) {
+            IkarisConfigMigrator.migrate(cfg, file.toPath());
+        } else {
+            cfg.set("config-version", IkarisConfigMigrator.CURRENT_VERSION);
+        }
 
         applyFormat(cfg);
 
@@ -157,6 +174,9 @@ public final class IkarisConfig {
         cfg.addDefault("alerts.anticheat-discord-webhook-url", "");
         cfg.addDefault("alerts.anticheat-min-vl", 5);
         cfg.addDefault("alerts.discord-webhook-enabled", false);
+        cfg.addDefault("alerts.discord-webhook-high-ping-alerts", false);
+        cfg.addDefault("alerts.discord-webhook-high-ping-ms", 150);
+        cfg.addDefault("alerts.discord-webhook-memory-leak-alerts", true);
         cfg.addDefault("alerts.discord-webhook-tps-alerts", false);
         cfg.addDefault("alerts.discord-webhook-tps-threshold", 18.0);
         cfg.addDefault("alerts.discord-webhook-url", "");
@@ -206,6 +226,11 @@ public final class IkarisConfig {
 
         // 4. Network (A-Z)
         cfg.addDefault("network.auto-upnp", false);
+        cfg.addDefault("network.lan-broadcast", false);
+        cfg.addDefault("network.metrics-bind", "127.0.0.1");
+        cfg.addDefault("network.metrics-enabled", false);
+        cfg.addDefault("network.metrics-port", 9100);
+        cfg.addDefault("network.metrics-token", "");
 
 
 
@@ -241,6 +266,7 @@ public final class IkarisConfig {
         cfg.addDefault("performance.goal-selector-throttling", true);
         cfg.addDefault("performance.optimize-path-follow", true);
         cfg.addDefault("performance.pathfinding-threads", 0);
+        cfg.addDefault("performance.plugin-lag-attribution", false);
         cfg.addDefault("performance.sensor-throttling", true);
         cfg.addDefault("performance.simd-map-rendering", true);
         cfg.addDefault("performance.skip-empty-event-checks", true);
@@ -281,12 +307,16 @@ public final class IkarisConfig {
         writeFeaturesGuide(dir);
 
         // Load Alerts
+        configVersion = Math.max(1, cfg.getInt("config-version", IkarisConfigMigrator.CURRENT_VERSION));
         altAccountDiscordAlerts = cfg.getBoolean("alerts.alt-account-discord-alerts", true);
         altAccountDiscordWebhookUrl = cfg.getString("alerts.alt-account-discord-webhook-url", "").trim();
         anticheatDiscordAlerts = cfg.getBoolean("alerts.anticheat-discord-alerts", true);
         anticheatDiscordWebhookUrl = cfg.getString("alerts.anticheat-discord-webhook-url", "").trim();
         anticheatMinVl = Math.max(1, cfg.getInt("alerts.anticheat-min-vl", 5));
         discordWebhookEnabled = cfg.getBoolean("alerts.discord-webhook-enabled", false);
+        discordWebhookHighPingAlerts = cfg.getBoolean("alerts.discord-webhook-high-ping-alerts", false);
+        discordWebhookHighPingMs = Math.max(50, Math.min(2000, cfg.getInt("alerts.discord-webhook-high-ping-ms", 150)));
+        discordWebhookMemoryLeakAlerts = cfg.getBoolean("alerts.discord-webhook-memory-leak-alerts", true);
         discordWebhookTpsAlerts = cfg.getBoolean("alerts.discord-webhook-tps-alerts", false);
         discordWebhookTpsThreshold = Math.max(5.0, Math.min(19.9, cfg.getDouble("alerts.discord-webhook-tps-threshold", 18.0)));
         discordWebhookUrl = cfg.getString("alerts.discord-webhook-url", "");
@@ -334,6 +364,11 @@ public final class IkarisConfig {
 
         // Load Network
         autoUpnp = cfg.getBoolean("network.auto-upnp", false);
+        lanBroadcast = cfg.getBoolean("network.lan-broadcast", false);
+        metricsBind = cfg.getString("network.metrics-bind", "127.0.0.1").trim();
+        metricsEnabled = cfg.getBoolean("network.metrics-enabled", false);
+        metricsPort = Math.max(1024, Math.min(65535, cfg.getInt("network.metrics-port", 9100)));
+        metricsToken = cfg.getString("network.metrics-token", "").trim();
         lastLoadedConfig = cfg;
 
         // Load Performance
@@ -369,6 +404,7 @@ public final class IkarisConfig {
         goalSelectorThrottling = cfg.getBoolean("performance.goal-selector-throttling", true);
         optimizePathFollow = cfg.getBoolean("performance.optimize-path-follow", true);
         pathfindingThreads = Math.max(0, cfg.getInt("performance.pathfinding-threads", 0));
+        pluginLagAttribution = cfg.getBoolean("performance.plugin-lag-attribution", false);
         sensorThrottling = cfg.getBoolean("performance.sensor-throttling", true);
         simdMapRendering = cfg.getBoolean("performance.simd-map-rendering", true);
         System.setProperty("ikaris.simdMapRendering", Boolean.toString(simdMapRendering));
@@ -402,6 +438,15 @@ public final class IkarisConfig {
         IkarisLeafBridge.syncToLeafConfigs();
         com.ikaris.core.concurrent.IkarisChunkTimings.configure(chunkTimingMode);
         com.ikaris.core.concurrent.IkarisEntityTimings.configure(chunkTimingMode);
+        com.ikaris.core.concurrent.IkarisPluginProfiler.setEnabled(pluginLagAttribution);
+        com.ikaris.core.network.IkarisMetricsServer.configure(metricsEnabled, metricsBind, metricsPort, metricsToken);
+        if (lanBroadcast) {
+            int port = 25565;
+            try { if (org.bukkit.Bukkit.getPort() > 0) port = org.bukkit.Bukkit.getPort(); } catch (Throwable ignored) {}
+            com.ikaris.core.network.IkarisLanBroadcaster.configure(true, com.ikaris.core.network.IkarisNetworkManager.safeMotd(), port);
+        } else {
+            com.ikaris.core.network.IkarisLanBroadcaster.stop();
+        }
     }
 
     /** Section order in ikaris.yml: A-Z, with the experimental warning block always last. */
@@ -417,6 +462,7 @@ public final class IkarisConfig {
                 "  IkarisMC Configuration  (ikaris/ikaris.yml)",
                 "  Reload live with: /ikaris reload",
                 "  Sync all server YAMLs: /ikaris yaml sync",
+                "  Schema migrated automatically via config-version.",
                 "",
                 "  Sections (A-Z): alerts, display, gameplay, lag-guard,",
                 "  logging, network, performance, security, server-yamls,",
@@ -439,9 +485,14 @@ public final class IkarisConfig {
         applyFormat(out);
         out.options().copyDefaults(true);
 
+        if (leaves.containsKey("config-version")) {
+            out.set("config-version", leaves.get("config-version"));
+        }
+
         List<String> order = new ArrayList<>(SECTION_ORDER);
         java.util.TreeSet<String> unknown = new java.util.TreeSet<>();
         for (String key : leaves.keySet()) {
+            if ("config-version".equals(key)) continue;
             String top = key.contains(".") ? key.substring(0, key.indexOf('.')) : key;
             if (!order.contains(top)) unknown.add(top);
         }
@@ -466,10 +517,11 @@ public final class IkarisConfig {
     }
 
     private static void applyComments(YamlConfiguration cfg) {
+        cfg.setComments("config-version", List.of("Schema version managed automatically by IkarisConfigMigrator. Do not edit."));
         cfg.setComments("alerts", List.of("",
                 "==========================================================",
                 "  ALERTS & NOTIFICATIONS",
-                "  Discord webhooks for TPS drops, anti-cheat flags, alt accounts and grief warnings.",
+                "  Discord webhooks for TPS drops, memory leaks, high ping, anti-cheat, alts and grief.",
                 "=========================================================="));
         cfg.setComments("alerts.alt-account-discord-webhook-url", List.of("Optional separate Discord webhook URL for alt/ban-evader alerts (falls back to discord-webhook-url if blank)."));
         cfg.setComments("alerts.alt-account-discord-alerts", List.of("Alerts Discord when a player joins from the same IP as a banned or anticheat-flagged account."));
@@ -477,6 +529,9 @@ public final class IkarisConfig {
         cfg.setComments("alerts.anticheat-discord-alerts", List.of("Automatically tags and sends a Discord alert when GrimAC or Vulcan flags a player (requires discord-webhook-enabled)."));
         cfg.setComments("alerts.anticheat-min-vl", List.of("Minimum GrimAC/Vulcan violation level before sending a Discord cheater alert."));
         cfg.setComments("alerts.discord-webhook-enabled", List.of("Opt-in: sends async Discord alerts on TPS drops, Watchdog stalls, and LagGuard triggers."));
+        cfg.setComments("alerts.discord-webhook-high-ping-alerts", List.of("Opt-in: alerts Discord when average online player ping exceeds discord-webhook-high-ping-ms."));
+        cfg.setComments("alerts.discord-webhook-high-ping-ms", List.of("Average ping threshold (ms) for high-ping Discord alerts."));
+        cfg.setComments("alerts.discord-webhook-memory-leak-alerts", List.of("Alerts Discord when IkarisMemoryGuard flags a sustained rising post-GC heap baseline (requires discord-webhook-enabled)."));
         cfg.setComments("alerts.discord-webhook-tps-alerts", List.of("Enables Discord alerts when TPS drops below discord-webhook-tps-threshold."));
         cfg.setComments("alerts.discord-webhook-tps-threshold", List.of("TPS threshold below which a Discord TPS-drop alert is sent."));
         cfg.setComments("alerts.discord-webhook-url", List.of("Discord webhook URL (https://discord.com/api/webhooks/...)."));
@@ -542,16 +597,22 @@ public final class IkarisConfig {
 
         cfg.setComments("network", List.of("",
                 "==========================================================",
-                "  NETWORK & LOCAL HOSTING",
-                "  Router port forwarding for home-hosted servers.",
+                "  NETWORK, LOCAL HOSTING & METRICS",
+                "  UPnP port forwarding and optional Prometheus/JSON monitoring endpoint.",
                 "=========================================================="));
-        cfg.setComments("network.auto-upnp", List.of("Automatically forwards server-port via UPnP on home routers (skips silently on hosts)."));
+        cfg.setComments("network.auto-upnp", List.of("Automatically forwards server-port via UPnP IGDv2/IGDv1 on home routers (auto-skips on VPS/container hosts)."));
+        cfg.setComments("network.lan-broadcast", List.of("Opt-in (default false): announces this server to Multiplayer -> LAN Worlds on the same Wi-Fi/hotspot (auto-skips on VPS/container hosts)."));
+        cfg.setComments("network.metrics-bind", List.of("Bind address for optional metrics endpoint (keep 127.0.0.1 unless scraping remotely with a token)."));
+        cfg.setComments("network.metrics-enabled", List.of("Opt-in (default false): exposes /metrics (Prometheus), /metrics.json, and /health using cached snapshots."));
+        cfg.setComments("network.metrics-port", List.of("Port for optional metrics HTTP server (1024-65535, default 9100)."));
+        cfg.setComments("network.metrics-token", List.of("Optional Bearer token required for Authorization header on metrics endpoints."));
 
         cfg.setComments("performance", List.of("",
                 "==========================================================",
                 "  PERFORMANCE",
-                "  Profile, adaptive load governor, threading, mob AI and watchdog.",
+                "  Profile, adaptive load governor, threading, mob AI, profiler and watchdog.",
                 "=========================================================="));
+        cfg.setComments("performance.plugin-lag-attribution", List.of("Opt-in (default false): enables zero-invasive background stack sampling during severe MSPT > 55ms spikes for /ikaris plugins."));
         cfg.setComments("performance.adaptive-distance", List.of("Dynamically scales view & simulation distance during MSPT spikes."));
         cfg.setComments("performance.chunk-timing", List.of("Per-chunk random-tick timing used by /ikaris hotspots (needs patches/0005). auto = sample for 2 minutes after lag or a hotspots request, on = always sample (small CPU cost), off = never. Outside sampling the patch costs one boolean read per chunk tick."));
         cfg.setComments("performance.profile", List.of("Hardware profile: auto | low-end | balanced | high-end | custom. auto picks from CPU quota and max heap. Non-custom profiles apply a tested set of server YAML values ONCE per profile change (a restart is needed for them to load); custom never touches them."));
@@ -641,12 +702,16 @@ public final class IkarisConfig {
     }
 
     // Alerts Getters (A-Z)
+    public static int configVersion() { return configVersion; }
     public static boolean altAccountDiscordAlerts() { return altAccountDiscordAlerts; }
     public static String altAccountDiscordWebhookUrl() { return altAccountDiscordWebhookUrl; }
     public static boolean anticheatDiscordAlerts() { return anticheatDiscordAlerts; }
     public static String anticheatDiscordWebhookUrl() { return anticheatDiscordWebhookUrl; }
     public static int anticheatMinVl() { return anticheatMinVl; }
     public static boolean discordWebhookEnabled() { return discordWebhookEnabled; }
+    public static boolean discordWebhookHighPingAlerts() { return discordWebhookHighPingAlerts; }
+    public static int discordWebhookHighPingMs() { return discordWebhookHighPingMs; }
+    public static boolean discordWebhookMemoryLeakAlerts() { return discordWebhookMemoryLeakAlerts; }
     public static boolean discordWebhookTpsAlerts() { return discordWebhookTpsAlerts; }
     public static double discordWebhookTpsThreshold() { return discordWebhookTpsThreshold; }
     public static String discordWebhookUrl() { return discordWebhookUrl; }
@@ -692,8 +757,13 @@ public final class IkarisConfig {
     public static boolean auditPlayerLogs() { return auditPlayerLogs; }
     public static int logRetentionDays() { return logRetentionDays; }
 
-    // Network Getters
+    // Network Getters (A-Z)
     public static boolean autoUpnp() { return autoUpnp; }
+    public static boolean lanBroadcast() { return lanBroadcast; }
+    public static String metricsBind() { return metricsBind; }
+    public static boolean metricsEnabled() { return metricsEnabled; }
+    public static int metricsPort() { return metricsPort; }
+    public static String metricsToken() { return metricsToken; }
     public static YamlConfiguration rawConfig() { return lastLoadedConfig; }
 
     // Performance Getters (A-Z)
@@ -728,6 +798,7 @@ public final class IkarisConfig {
     public static boolean optimizePathFollow() { return optimizePathFollow; }
     public static int pathfindingThreads() { return pathfindingThreads; }
     public static String performanceProfile() { return performanceProfile; }
+    public static boolean pluginLagAttribution() { return pluginLagAttribution; }
     public static boolean sensorThrottling() { return sensorThrottling; }
     public static boolean simdMapRendering() { return simdMapRendering; }
     public static boolean skipEmptyEventChecks() { return skipEmptyEventChecks; }

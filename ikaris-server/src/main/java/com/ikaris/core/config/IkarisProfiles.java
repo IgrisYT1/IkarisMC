@@ -175,6 +175,15 @@ public final class IkarisProfiles {
     /** config/paper-global.yml */
     private static Map<String, Object> paperGlobalValues(Tier tier) {
         Map<String, Object> m = new LinkedHashMap<>();
+        com.ikaris.core.network.IkarisChunkPacer.PacingProfile pacing =
+                com.ikaris.core.network.IkarisChunkPacer.profileFor(tier);
+        // Verified Paper chunk-loading anti-bufferbloat keys (never reorder or drop Netty packets).
+        m.put("chunk-loading-advanced.auto-config-send-distance", true);
+        m.put("chunk-loading-advanced.player-max-concurrent-chunk-loads", pacing.maxConcurrentChunkLoads());
+        m.put("chunk-loading-advanced.player-max-concurrent-chunk-generates", pacing.maxConcurrentChunkGenerates());
+        m.put("chunk-loading-basic.player-max-chunk-send-rate", pacing.maxChunkSendRate());
+        m.put("chunk-loading-basic.player-max-chunk-load-rate", pacing.maxChunkLoadRate());
+        m.put("chunk-loading-basic.player-max-chunk-generate-rate", pacing.maxChunkGenerateRate());
         if (tier == Tier.LOW_END) m.put("misc.max-joins-per-tick", 2); // avoids join-storm spikes
         else if (tier == Tier.BALANCED) m.put("misc.max-joins-per-tick", 3);
         return m;

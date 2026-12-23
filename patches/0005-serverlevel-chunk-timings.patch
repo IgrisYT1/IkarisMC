@@ -1,6 +1,6 @@
 --- a/leaf-server/src/minecraft/java/net/minecraft/server/level/ServerLevel.java
 +++ b/leaf-server/src/minecraft/java/net/minecraft/server/level/ServerLevel.java
-@@ -1266,6 +1266,20 @@
+@@ -1266,6 +1266,23 @@
      public final org.dreeam.leaf.util.FastBitRadixSort fastBitRadixSort = new org.dreeam.leaf.util.FastBitRadixSort(); // Leaf - fast bit radix sort
      public final org.dreeam.leaf.world.EntityActivation entityActivation = new org.dreeam.leaf.world.EntityActivation(); // Leaf - optimize entity activation
      public void tickChunk(final LevelChunk chunk, final int tickSpeed) {
@@ -12,8 +12,11 @@
 +        try {
 +            this.tickChunk0(chunk, tickSpeed);
 +        } finally {
++            final long ikarisChunkElapsed = System.nanoTime() - ikarisChunkStart;
 +            final ChunkPos ikarisChunkPos = chunk.getPos();
-+            com.ikaris.core.concurrent.IkarisChunkTimings.recordNanos(this.getWorld().getName(), ikarisChunkPos.getMinBlockX() >> 4, ikarisChunkPos.getMinBlockZ() >> 4, System.nanoTime() - ikarisChunkStart);
++            final String ikarisWorldName = this.getWorld().getName();
++            com.ikaris.core.concurrent.IkarisChunkTimings.recordNanos(ikarisWorldName, ikarisChunkPos.getMinBlockX() >> 4, ikarisChunkPos.getMinBlockZ() >> 4, ikarisChunkElapsed);
++            com.ikaris.core.concurrent.IkarisNmsHooks.onWorldPhaseNanos(ikarisWorldName, com.ikaris.core.concurrent.IkarisEntityTimings.Phase.RANDOM_TICKS, ikarisChunkElapsed);
 +        }
 +    }
 +

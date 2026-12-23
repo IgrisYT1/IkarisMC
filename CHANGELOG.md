@@ -2,7 +2,48 @@
 
 Newest first. Builds are source overlays: a full Paperweight/Leaf build and plugin regression test is still required before production use.
 
-## 1.1.9 — Low-End Turbo Fix
+## 1.2.0
+
+- **Version bump:** promoted the full v4–v8 upgrade suite (signature smooth-TPS engines, `IkarisNmsHooks` Leaf tick-loop wiring, anti-bufferbloat chunk pacing, opt-in plugin-lag attribution, schema migrator `config-version: 8`, `/ikaris host` local-host multiplayer with LAN broadcast & IGDv2/CGNAT UPnP, `/ikaris tune`, optional Prometheus/JSON metrics endpoint, smart hotspot filtering, `/ikaris ping`, universal two-way `server-yamls.*` mirror, and CI headless boot smoke test) to **IkarisMC `1.2.0`**.
+
+### Inbuilt Local-Host Multiplayer & Normal-Host Safety (v8)
+- **LAN World Auto-Discovery (`IkarisLanBroadcaster`, `network.lan-broadcast: false`):**
+  - Pure-Java UDP multicast announcer (`224.0.2.60:4445`, `TTL=1`) making the server show up automatically in **Multiplayer → LAN Worlds** for same-Wi-Fi/Ethernet/hotspot players (live toggle via `/ikaris host lan on|off`).
+  - Automatically skips inside Docker, Kubernetes, and Pterodactyl containers so normal cloud/VPS/panel hosts remain untouched.
+- **Upgraded UPnP & CGNAT Detection (`IkarisNetworkManager`):**
+  - Added **IGDv2** (`InternetGatewayDevice:2` / `WANIPConnection:2`) support alongside IGDv1.
+  - Added **CGNAT / private WAN IP detection** (`100.64.0.0/10`, `10.x`, `172.16–31.x`, `192.168.x`, loopback) with clear guidance to run `/ikaris playit`.
+  - Auto-skips UPnP on container/panel hosts so normal hosts stay completely clean.
+- **New `/ikaris host` (alias `/ikaris net`) Command (`IkarisQolCommands`):**
+  - Shows host mode (`Local / Dedicated` vs `VPS / Panel`), LAN join address, LAN broadcast state, UPnP/CGNAT status, Playit.gg status, and login IP throttle state.
+- **Schema Migration & Cleanup:**
+  - Bumped `IkarisConfigMigrator.CURRENT_VERSION` to `8` (migrating `network.lan-broadcast: false`).
+  - Removed unused imports in `IkarisNetworkManager.java`, `IkarisAuditLogger.java`, and `IkarisHostTuner.java`.
+  - Added `docs/LOCAL-HOSTING-GUIDE.md` and expanded `tests/security_and_network.py` / `tests/v7_features.py` for LAN formatting, CGNAT detection, IGDv2 parsing, and normal-host defaults.
+
+### Complete v7 Suite: CI Smoke Test, Tick Hooks, Anti-Bufferbloat, Plugin Profiler, Migrator, Host Tuner, Metrics & Compatibility Matrix (v7)
+- **#1 Real JDK 25 / Leaf `ver/26.3` Build & Headless Boot Smoke Test (`.github/workflows/build-ikaris.yml`):**
+  - Added fixed `patches/0005-serverlevel-chunk-timings.patch` (`getMinBlockX() >> 4` / `getMinBlockZ() >> 4` — verified passing in GitHub Actions commit `e637b2b`).
+  - Added a **Headless Boot Smoke Test** step that boots `ikaris-server.jar --nogui`, runs `ikaris doctor`, `perf`, `hotspots`, `ping`, `phases`, `plugins`, `tune`, `yaml list`, and `stop`, verifies exit code `0`, checks for fatal class/link errors, and asserts `config-version:` exists.
+- **#2 Wired `IkarisNmsHooks` into Leaf's real tick loop (`patches/0005`, `build-ikaris.yml`, `setup-ikaris.ps1`, `IkarisServerHooks`):**
+  - Fed `RANDOM_TICKS` phase timing directly from `patches/0005` into `IkarisNmsHooks.onWorldPhaseNanos(...)`.
+  - Added a clean `tickNonPassenger0` wrapper feeding `IkarisNmsHooks.onEntityTypeTickNanos(...)` (using stable Bukkit `EntityType#name()`).
+  - Routed join/teleport burst events through `IkarisNmsHooks.onBurstSignal(...)`.
+- **#3 Real Anti-Bufferbloat / Chunk-Burst Pacing (`IkarisChunkPacer`, `IkarisProfiles`):**
+  - Added verified Paper `config/paper-global.yml` chunk-loading limits per hardware tier (`chunk-loading-basic.player-max-chunk-send-rate`, `player-max-chunk-load-rate`, `player-max-chunk-generate-rate`, `chunk-loading-advanced.auto-config-send-distance`, `player-max-concurrent-chunk-loads`, `player-max-concurrent-chunk-generates`) without touching Netty packet order.
+  - Added burst/jitter/MSPT-aware pacing telemetry surfaced in `/ikaris report` and `/ikaris perf`.
+- **#4 Opt-in Plugin-Lag Attribution (`IkarisPluginProfiler`, `IkarisWatchdog`, `IkarisPerformanceMonitor`, `IkarisQolCommands`):**
+  - Added zero-invasive background stack sampler (off by default via `performance.plugin-lag-attribution: false`; live toggle via `/ikaris plugins start|stop|reset`), automatic 10 s burst on MSPT > 55 ms when enabled, and read-only isolated Spark reflection bridge.
+- **#5 Config Schema Migrator (`IkarisConfigMigrator`, `IkarisConfig`):**
+  - Added top-level `config-version: 7`, automatic one-time `.v<old>.bak` backup on upgrade, safe key renames preserving custom values, and automatic new defaults.
+- **#6 Smart Host-Tuning Helper (`IkarisHostTuner`, `/ikaris tune [all|jvm|network|chunks]`):**
+  - Generates tailored Java 25 JVM flags, `server.properties` latency settings, `Chunky` pre-gen commands, Paper anti-bufferbloat chunk limits, and Linux TCP BBR `sysctl` commands.
+- **#7 Optional Metrics Endpoint & Richer Alerts (`IkarisMetricsServer`, `IkarisConfig`, `IkarisServerHooks`):**
+  - Added off-by-default JDK `HttpServer` metrics endpoint (`network.metrics-enabled: false`, `127.0.0.1:9100`, optional Bearer token) exposing `/metrics` (Prometheus), `/metrics.json`, and `/health` from cached snapshots only.
+  - Added opt-in `alerts.discord-webhook-high-ping-alerts`, `alerts.discord-webhook-high-ping-ms`, and `alerts.discord-webhook-memory-leak-alerts`.
+- **#8 Plugin Compatibility Matrix (`docs/PLUGIN-COMPATIBILITY.md`) & Tests (`tests/v7_features.py`):**
+  - Documented full compatibility contracts for EssentialsX, LuckPerms, GrimAC, Vulcan, TAB, SkinsRestorer, Chunky, WorldGuard, ViaVersion, Spark, ProtocolLib, and CoreProtect.
+  - Added `tests/v7_features.py` and wired all **11** automated test suites into CI.
 
 ### Smart Hotspot Filtering & Low-Ping Diagnostics (v5)
 - **Eliminated false-alarm hotspots (`IkarisPerformanceMonitor`, `IkarisQolCommands`):**

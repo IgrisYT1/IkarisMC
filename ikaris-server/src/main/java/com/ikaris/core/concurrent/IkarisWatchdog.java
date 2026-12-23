@@ -33,6 +33,8 @@ public final class IkarisWatchdog {
     private static volatile long lastEmergencySaveMs = 0L;
     private static volatile Thread mainTickThread;
     private static volatile boolean stopped;
+    private static volatile java.util.concurrent.ScheduledFuture<?> watchdogTask;
+    private static volatile java.util.concurrent.ScheduledFuture<?> profilerTask;
 
     private IkarisWatchdog() {}
 
@@ -47,8 +49,10 @@ public final class IkarisWatchdog {
         LOGGER.info("==========================================================");
     }
 
-    public static void start() {
+    public static synchronized void start() {
         // Chain to the previous handler instead of replacing it, so Paper/other plugins keep theirs.
+        if (watchdogTask != null) watchdogTask.cancel(false);
+        if (profilerTask != null) profilerTask.cancel(false);
         final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
             IkarisAuditLogger.logCrash("Uncaught exception on thread " + t.getName(), e);
@@ -56,17 +60,31 @@ public final class IkarisWatchdog {
         });
         stopped = false;
         lastTickMs = System.currentTimeMillis();
-        IkarisExecutors.scheduledPool().scheduleAtFixedRate(() -> {
+        watchdogTask = IkarisExecutors.scheduledPool().scheduleAtFixedRate(() -> {
             try {
                 check();
             } catch (Throwable ignored) {
                 // An exception must never cancel the periodic watchdog task.
             }
         }, 4, 2, TimeUnit.SECONDS);
+        profilerTask = IkarisExecutors.scheduledPool().scheduleAtFixedRate(() -> {
+            try {
+                if (!stopped) IkarisPluginProfiler.sampleIfDue(System.currentTimeMillis());
+            } catch (Throwable ignored) {
+            }
+        }, 200, 200, TimeUnit.MILLISECONDS);
     }
 
-    public static void stop() {
+    public static synchronized void stop() {
         stopped = true;
+        if (watchdogTask != null) {
+            watchdogTask.cancel(false);
+            watchdogTask = null;
+        }
+        if (profilerTask != null) {
+            profilerTask.cancel(false);
+            profilerTask = null;
+        }
     }
 
     private static void check() {

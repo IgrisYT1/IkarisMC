@@ -156,6 +156,21 @@ try {
         }
     }
 
+    # ServerLevel.java: clean tickNonPassenger0 wrapper feeding IkarisNmsHooks.onEntityTypeTickNanos
+    Get-ChildItem -Path $srcRoots -Recurse -Filter "ServerLevel.java" | ForEach-Object {
+        $s = [System.IO.File]::ReadAllText($_.FullName)
+        if ($s -notmatch "tickNonPassenger0" -and $s -notmatch "onEntityTypeTickNanos") {
+            $m = [regex]::Match($s, '([ \t]*)(public\s+void\s+tickNonPassenger\s*\(\s*(?:final\s+)?Entity\s+(\w+)\s*\)\s*\{)')
+            if ($m.Success) {
+                $ind = $m.Groups[1].Value; $sig = $m.Groups[2].Value; $ent = $m.Groups[3].Value
+                $wrap = "$ind$sig`n$ind    if (!com.ikaris.core.concurrent.IkarisEntityTimings.active()) {`n$ind        this.tickNonPassenger0($ent);`n$ind        return;`n$ind    }`n$ind    final long ikarisEntStart = System.nanoTime();`n$ind    try {`n$ind        this.tickNonPassenger0($ent);`n$ind    } finally {`n$ind        com.ikaris.core.concurrent.IkarisNmsHooks.onEntityTypeTickNanos(this.getWorld().getName(), $ent.getBukkitEntity().getType().name(), System.nanoTime() - ikarisEntStart);`n$ind    }`n$ind}`n`n$ind" + "private void tickNonPassenger0(final Entity $ent) {"
+                $s = $s.Substring(0, $m.Index) + $wrap + $s.Substring($m.Index + $m.Length)
+                [System.IO.File]::WriteAllText($_.FullName, $s, $utf8NoBom)
+                Write-Host "  -> Patched ServerLevel#tickNonPassenger with IkarisNmsHooks.onEntityTypeTickNanos."
+            }
+        }
+    }
+
     # MapPalette.java (paper-api): O(1) RGB555 LUT
     $apiRoots = @("paper-api/src/main/java", "leaf-api/src/main/java") | Where-Object { Test-Path $_ }
     if ($apiRoots.Count -gt 0) {
@@ -217,14 +232,14 @@ try {
     if (-not $apiJar) {
         throw "No publishable Leaf API JAR was produced in $apiLibDir."
     }
-    Copy-Item -Force $apiJar.FullName "../dist/ikaris-api-1.1.9.jar"
+    Copy-Item -Force $apiJar.FullName "../dist/ikaris-api-1.2.0.jar"
     if (Test-Path (Join-Path $Root "launch")) { Copy-Item -Recurse -Force (Join-Path $Root "launch/*") "../dist/" }
 
     $serverOutput = Join-Path $Root "dist/ikaris-server.jar"
-    $apiOutput = Join-Path $Root "dist/ikaris-api-1.1.9.jar"
+    $apiOutput = Join-Path $Root "dist/ikaris-api-1.2.0.jar"
     if (-not (Test-Path $serverOutput) -or (Get-Item $serverOutput).Length -le 0) { throw "Server JAR output is missing or empty." }
     if (-not (Test-Path $apiOutput) -or (Get-Item $apiOutput).Length -le 0) { throw "API JAR output is missing or empty." }
-    Write-Host "Done! Built ..\dist\ikaris-server.jar and ..\dist\ikaris-api-1.1.9.jar (Leaf 26.3 + IkarisMC)" -ForegroundColor Green
+    Write-Host "Done! Built ..\dist\ikaris-server.jar and ..\dist\ikaris-api-1.2.0.jar (Leaf 26.3 + IkarisMC)" -ForegroundColor Green
 } finally {
     Pop-Location
 }

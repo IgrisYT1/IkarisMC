@@ -38,6 +38,7 @@ jobs:
           python3 tests/special_nms.py
           python3 tests/config_and_yaml.py
           python3 tests/ping_and_hotspots.py
+          python3 tests/v7_features.py
           python3 tests/launcher.py
 
       - name: Clone Winds-Studio/Leaf (ver/26.3)
@@ -144,6 +145,34 @@ jobs:
                       gs.write_text(t_new, encoding="utf-8")
                       print("Patched GoalSelector.java with idle goal throttling.")
 
+          # Wire IkarisNmsHooks entity-type timing via clean wrapper (same pattern as patches/0005; zero body edits)
+          for sl in find_files("ServerLevel.java"):
+              t = sl.read_text(encoding="utf-8")
+              if "tickNonPassenger0" not in t and "onEntityTypeTickNanos" not in t:
+                  pat = re.compile(r'([ \t]*)(public\s+void\s+tickNonPassenger\s*\(\s*(?:final\s+)?Entity\s+(\w+)\s*\)\s*\{)')
+                  m = pat.search(t)
+                  if m:
+                      indent, sig, ent = m.group(1), m.group(2), m.group(3)
+                      wrapper = (
+                          f"{indent}{sig}\n"
+                          f"{indent}    if (!com.ikaris.core.concurrent.IkarisEntityTimings.active()) {{\n"
+                          f"{indent}        this.tickNonPassenger0({ent});\n"
+                          f"{indent}        return;\n"
+                          f"{indent}    }}\n"
+                          f"{indent}    final long ikarisEntStart = System.nanoTime();\n"
+                          f"{indent}    try {{\n"
+                          f"{indent}        this.tickNonPassenger0({ent});\n"
+                          f"{indent}    }} finally {{\n"
+                          f"{indent}        com.ikaris.core.concurrent.IkarisNmsHooks.onEntityTypeTickNanos("
+                          f"this.getWorld().getName(), {ent}.getBukkitEntity().getType().name(), System.nanoTime() - ikarisEntStart);\n"
+                          f"{indent}    }}\n"
+                          f"{indent}}}\n\n"
+                          f"{indent}private void tickNonPassenger0(final Entity {ent}) {{"
+                      )
+                      t = t[:m.start()] + wrapper + t[m.end():]
+                      sl.write_text(t, encoding="utf-8")
+                      print(f"Patched ServerLevel#tickNonPassenger with IkarisNmsHooks.onEntityTypeTickNanos ({sl})")
+
           for api_root in [Path("leaf-upstream/paper-api/src/main/java"), Path("leaf-upstream/leaf-api/src/main/java")]:
               if api_root.exists():
                   for mp in api_root.rglob("MapPalette.java"):
@@ -190,7 +219,7 @@ jobs:
 
           API_JAR="$(find leaf-api/build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*sources*' ! -name '*javadoc*' -printf '%s %p\n' 2>/dev/null | sort -nr | head -n1 | cut -d' ' -f2- || true)"
           if [[ -n "$API_JAR" && -f "$API_JAR" ]]; then
-            cp "$API_JAR" ../dist/ikaris-api-1.1.9.jar
+            cp "$API_JAR" ../dist/ikaris-api-1.2.0.jar
           else
             echo "ERROR: No publishable leaf-api JAR was produced." >&2
             find leaf-api/build/libs -maxdepth 1 -type f -printf '%p (%s bytes)\n' || true
@@ -199,9 +228,90 @@ jobs:
 
           if [ -d "$GITHUB_WORKSPACE/launch" ]; then cp "$GITHUB_WORKSPACE"/launch/* ../dist/; fi
           test -s ../dist/ikaris-server.jar
-          test -s ../dist/ikaris-api-1.1.9.jar
+          test -s ../dist/ikaris-api-1.2.0.jar
           echo "Build outputs:"
           ls -lh ../dist/
+
+      - name: Headless Boot Smoke Test
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          rm -rf smoke && mkdir -p smoke
+          cp dist/ikaris-server.jar smoke/
+          echo "eula=true" > smoke/eula.txt
+          cat > smoke/server.properties <<'PROPS'
+          online-mode=false
+          server-port=25599
+          view-distance=4
+          simulation-distance=4
+          level-type=minecraft\:flat
+          spawn-monsters=false
+          motd=IkarisMC Smoke Test
+          PROPS
+          python3 - <<'PY'
+          import queue, subprocess, sys, threading, time
+          from pathlib import Path
+
+          log_lines = []
+          out_q = queue.Queue()
+          proc = subprocess.Popen(
+              ["java", "-Xms1G", "-Xmx2G", "-jar", "ikaris-server.jar", "--nogui"],
+              cwd="smoke",
+              stdin=subprocess.PIPE,
+              stdout=subprocess.PIPE,
+              stderr=subprocess.STDOUT,
+              text=True,
+              bufsize=1,
+          )
+
+          def pump():
+              for line in proc.stdout:
+                  out_q.put(line)
+              out_q.put(None)
+
+          threading.Thread(target=pump, daemon=True).start()
+          ready = False
+          deadline = time.time() + 180
+          while True:
+              if time.time() > deadline:
+                  proc.kill()
+                  raise SystemExit("Smoke test timed out waiting for server boot/shutdown.")
+              try:
+                  line = out_q.get(timeout=1.0)
+              except queue.Empty:
+                  continue
+              if line is None:
+                  break
+              sys.stdout.write(line)
+              log_lines.append(line)
+              if not ready and "Done (" in line:
+                  ready = True
+                  for cmd in [
+                      "ikaris doctor",
+                      "ikaris host",
+                      "ikaris perf",
+                      "ikaris hotspots",
+                      "ikaris ping",
+                      "ikaris phases",
+                      "ikaris plugins",
+                      "ikaris tune",
+                      "ikaris yaml list",
+                      "stop",
+                  ]:
+                      proc.stdin.write(cmd + "\n")
+                      proc.stdin.flush()
+                      time.sleep(0.5)
+          rc = proc.wait(timeout=30)
+          full_log = "".join(log_lines)
+          assert ready, "Server never printed Done ("
+          assert rc == 0, f"Unexpected exit code: {rc}"
+          for bad in ["NoClassDefFoundError", "NoSuchMethodError", "ClassNotFoundException: com.ikaris", "VerifyError"]:
+              assert bad not in full_log, f"Smoke test detected fatal error: {bad}"
+          cfg = Path("smoke/ikaris/ikaris.yml")
+          assert cfg.exists(), "ikaris/ikaris.yml was not generated"
+          assert "config-version:" in cfg.read_text(encoding="utf-8"), "config-version missing in ikaris.yml"
+          print("Headless boot smoke test: PASSED")
+          PY
 
       - name: Upload ikaris-server.jar
         uses: actions/upload-artifact@v4

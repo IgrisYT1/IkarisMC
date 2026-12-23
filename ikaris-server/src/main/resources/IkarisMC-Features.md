@@ -1,4 +1,4 @@
-# IkarisMC 1.1.9 — Feature & Config Reference
+# IkarisMC 1.2.0 — Feature & Config Reference
 
 **Base:** Leaf `ver/26.3` (Minecraft 26.3, Java 25, Paperweight). **Goals:** maximum stable TPS, full Paper/Leaf plugin compatibility (EssentialsX, ClearLag, Vulcan, GrimAC, SkinsRestorer, Chunky), and no changes to vanilla farm mechanics.
 
@@ -80,7 +80,12 @@ Everything below lives in `ikaris/ikaris.yml`. Sections and the keys inside them
 
 ## 6. Networking & Local Hosting (`network.*`)
 
-- **`network.auto-upnp`** *(default: `false`)* — Automatically forwards `server-port` via UPnP on home routers (skips silently on hosts).
+- **`network.auto-upnp`** *(default: `false`)* — Automatically forwards `server-port` via UPnP **IGDv2/IGDv1** on home routers, warns on **CGNAT** (`100.64.0.0/10`, private WAN IPs), and auto-skips on VPS/Docker/Pterodactyl hosts.
+- **`network.lan-broadcast`** *(default: `false`)* — Pure-Java UDP multicast announcer (`224.0.2.60:4445`, `TTL=1`) so friends on the same Wi-Fi/hotspot see the server under **Multiplayer → LAN Worlds** (auto-skips on VPS/Docker/Pterodactyl hosts; live toggle via `/ikaris host lan on|off`).
+- **`network.metrics-bind`** *(default: `"127.0.0.1"`)* — Bind address for the optional Prometheus/JSON metrics server.
+- **`network.metrics-enabled`** *(default: `false`)* — Opt-in JDK `HttpServer` exposing `/metrics`, `/metrics.json`, and `/health` from cached snapshots.
+- **`network.metrics-port`** *(default: `9100`)* — Port for the optional metrics server.
+- **`network.metrics-token`** *(default: `""`)* — Optional Bearer token for metrics auth.
 
 ## 7. Performance, AI, Threading & Auto-Restart (`performance.*`)
 
@@ -156,22 +161,28 @@ Everything below lives in `ikaris/ikaris.yml`. Sections and the keys inside them
 - `/ikaris cmdwhitelist <add|remove|list> <player|uuid>` — manage `players/cmd-whitelist.json`.
 - `/ikaris doctor` — read-only checklist: Java version, heap, view/simulation distance, online-mode without a proxy, `sync-chunk-writes`, `network-compression-threshold`, `enable-rcon`, auto-restart wrapper, named borderless worlds, chunk-timing mode and plugin count.
 - `/ikaris help [section]` — short feature summary, or the keys of one section (in-memory, zero disk I/O).
+- `/ikaris host [lan on|off]` (alias `/ikaris net`) — multiplayer & local-hosting status (host mode, LAN join IP, LAN broadcast toggle, UPnP/CGNAT status, Playit.gg status, and login throttle).
 - `/ikaris hotspots [world] [all]` — top 5 laggiest chunks (O(N log K)) with a clickable `[TP]` button. On healthy servers (`TPS >= 19.0`, `MSPT < 35 ms`), trivial chunks are suppressed unless `all` is specified.
 - `/ikaris perf` (alias `/ikaris telemetry`) — live Smoothness Score (`0–100`), tick-budget scale %, burst smoother state, MSPT avg/p50/p95/p99/max/jitter, spikes/hitches, 20 s sparkline histogram, heap %, alloc rate (MB/s), GC %, and leak streak.
 - `/ikaris phases [world]` — adaptive AI range %, adaptive `GoalSelector` rate, per-world tick-phase breakdown (`entities`, `block-entities`, `random-ticks`, `chunk-source`, `misc`), and top 8 slowest entity types.
 - `/ikaris ping [player]` — read-only ping & jitter diagnostics (min/avg/p95/max/jitter, server-induced ms floor, and server-vs-network diagnosis).
 - `/ikaris playit` — download the playit.gg plugin into `plugins/`.
-- `/ikaris reload` — reload `ikaris/ikaris.yml`, sync all server YAMLs two-way, and apply profile updates if changed.
-- `/ikaris report` — TPS, MSPT, peak MSPT, smoothness score, p95/p99/jitter, tick budget, AI range %, burst state, memory status, distances, top hotspot (`None (healthy)` when smooth), bottleneck diagnosis, thread stats, active profile, governor level, chunk-timing state, and online ping summary.
+- `/ikaris plugins [start|stop|reset]` — opt-in zero-invasive plugin-lag attribution (200 ms background stack samples + isolated Spark bridge).
+- `/ikaris reload` — reload `ikaris/ikaris.yml`, run schema migrations if needed, sync all server YAMLs two-way, and reconfigure metrics/profiler/profiles.
+- `/ikaris report` — TPS, MSPT, peak MSPT, smoothness score, p95/p99/jitter, tick budget, AI range %, anti-bufferbloat chunk pacing %, burst state, memory status, distances, top hotspot (`None (healthy)` when smooth), bottleneck diagnosis, thread stats, active profile, governor level, chunk-timing state, online ping summary, and top plugin if sampled.
+- `/ikaris tune [all|jvm|network|chunks]` — read-only host-tuning helper generating copy-paste Java 25 JVM flags, `server.properties` latency settings, `Chunky` pre-gen commands, Paper chunk limits, and Linux TCP BBR `sysctl` settings.
 - `/ikaris yaml <list|sync>` — list all discovered server YAML files mirrored under `server-yamls.*` with key counts, or force an immediate two-way sync.
 - `/ping`, `/ram`, `/threads`, `/tps`, `/tpsbar [on|off]`, `/uptime` — performance and utility commands (`/threads` includes completed/rejected counts and tick-budget %).
 
 ## 12. Core Systems & Developer API
 
-- **Signature Smooth-TPS Engines:** `IkarisTickProfiler` (zero-alloc 60 s ring buffer + percentiles + sparkline), `IkarisTickBudget` (phase-staggered scheduling + dynamic commit pacing), `IkarisMemoryGuard` (heap, alloc rate, GC %, leak-streak detection), `IkarisBurstGuard` (join/teleport/chunk-load burst smoothing), `IkarisEntityTimings` (per-world phases + top entity types), `IkarisEntityBudget` (adaptive distant AI activation range with safe floors), `IkarisPingMonitor` (read-only EMA ping/jitter & server-vs-network diagnostics), and upgraded `IkarisNmsHooks` (65,536-entry vanilla-precision trig LUT, adaptive `goalSelectorRate`, zero-overhead phase/entity/burst/empty-event hooks).
+- **New v7 Systems:** `IkarisConfigMigrator` (top-level `config-version: 7` with automatic `.v<old>.bak` backup and key renames), `IkarisChunkPacer` (verified Paper anti-bufferbloat chunk limits + burst-aware pacing telemetry), `IkarisPluginProfiler` (opt-in zero-invasive plugin-lag attribution + isolated Spark bridge), `IkarisHostTuner` (`/ikaris tune`), and `IkarisMetricsServer` (off-by-default JDK `HttpServer` Prometheus `/metrics`, `/metrics.json`, `/health` on `127.0.0.1:9100`).
+- **New v7 Config Keys (all A–Z):** `alerts.discord-webhook-high-ping-alerts` (`false`), `alerts.discord-webhook-high-ping-ms` (`150`), `alerts.discord-webhook-memory-leak-alerts` (`true`), `network.metrics-bind` (`"127.0.0.1"`), `network.metrics-enabled` (`false`), `network.metrics-port` (`9100`), `network.metrics-token` (`""`), `performance.plugin-lag-attribution` (`false`).
+- **Signature Smooth-TPS Engines:** `IkarisTickProfiler` (zero-alloc 60 s ring buffer + percentiles + sparkline), `IkarisTickBudget` (phase-staggered scheduling + dynamic commit pacing), `IkarisMemoryGuard` (heap, alloc rate, GC %, leak-streak detection), `IkarisBurstGuard` (join/teleport/chunk-load burst smoothing), `IkarisEntityTimings` (per-world phases + top entity types), `IkarisEntityBudget` (adaptive distant AI activation range with safe floors), `IkarisPingMonitor` (read-only EMA ping/jitter & server-vs-network diagnostics), and `IkarisNmsHooks` (65,536-entry vanilla-precision trig LUT, adaptive `goalSelectorRate`, wired into `ServerLevel` random-ticks and `tickNonPassenger0` entity timing).
 - **Developer API (`ikaris-api`):** `IkarisAPI` (including `getMsptP95`, `getMsptP99`, `getMsptJitter`, `getSmoothnessScore`, `getGcTimePercent`, `getHeapUsedPercent`, `getSpikeCount60s`, `isBurstSmoothingActive`, `getMemoryStatus`), `IkarisTpsDropEvent`, `HotspotSnapshot`.
 - **Leaf `ver/26.3` base:** inherits the Paper, Gale, Purpur and Lithium work in the pinned upstream. The overlay does not implement parallel world ticking or NMS entity tracking.
 - **IkarisLeafBridge:** imports upstream YAML defaults into clean IkarisMC sections and syncs edits back, using the real Leaf 26.3 key paths.
+- **Plugin Compatibility Matrix:** see `docs/PLUGIN-COMPATIBILITY.md`.
 - **Security monitors:** GrimAC and Vulcan flag hooks, IP tracking in `players/player-ips.json` and `players/ip-history.json`, new-player TNT/lava/Wither grief warnings.
 - **Spawn protection default:** `spawn-protection` defaults to `0` instead of `16`.
 - **Dark desktop GUI:** branded Swing console with a clickable `IgrisGaming` link (use `--nogui` on servers).

@@ -75,6 +75,9 @@ public final class IkarisPerformanceMonitor {
         if (!SCAN_IN_FLIGHT.compareAndSet(false, true)) return;
         lastDropLogMs = now;
         IkarisChunkTimings.requestSampling(120_000L); // lag detected: start measuring chunk tick time
+        if (IkarisConfig.pluginLagAttribution() && mspt > 55.0D) {
+            IkarisPluginProfiler.requestSpikeBurst(10_000L);
+        }
         try {
             scan(tps, mspt, !IkarisExecutors.isBackgroundThrottled());
         } catch (RuntimeException failure) {

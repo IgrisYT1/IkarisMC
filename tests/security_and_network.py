@@ -7,6 +7,7 @@ root = Path(__file__).resolve().parents[1]
 discord_src = (root / 'ikaris-server/src/main/java/com/ikaris/core/network/IkarisDiscordAlerts.java').read_text(encoding='utf-8')
 security_src = (root / 'ikaris-server/src/main/java/com/ikaris/core/network/IkarisSecurityMonitor.java').read_text(encoding='utf-8')
 net_src = (root / 'ikaris-server/src/main/java/com/ikaris/core/network/IkarisNetworkManager.java').read_text(encoding='utf-8')
+lan_src = (root / 'ikaris-server/src/main/java/com/ikaris/core/network/IkarisLanBroadcaster.java').read_text(encoding='utf-8')
 brand_src = (root / 'ikaris-server/src/main/java/com/ikaris/core/IkarisBrand.java').read_text(encoding='utf-8')
 
 with TemporaryDirectory() as d:
@@ -19,18 +20,19 @@ with TemporaryDirectory() as d:
         (p / sub).mkdir(parents=True, exist_ok=True)
 
     # Minimal stubs so the real network/security classes compile and run cleanly
-    (p / 'org/slf4j/Logger.java').write_text('package org.slf4j; public interface Logger { void info(String s,Object...a); void warn(String s,Object...a); void error(String s,Object...a); }')
-    (p / 'org/slf4j/LoggerFactory.java').write_text('package org.slf4j; public final class LoggerFactory { public static Logger getLogger(Class<?> c){ return new Logger(){ public void info(String s,Object...a){} public void warn(String s,Object...a){} public void error(String s,Object...a){} }; } }')
+    (p / 'org/slf4j/Logger.java').write_text('package org.slf4j; public interface Logger { void debug(String s,Object...a); void info(String s,Object...a); void warn(String s,Object...a); void error(String s,Object...a); }')
+    (p / 'org/slf4j/LoggerFactory.java').write_text('package org.slf4j; public final class LoggerFactory { public static Logger getLogger(Class<?> c){ return new Logger(){ public void debug(String s,Object...a){} public void info(String s,Object...a){} public void warn(String s,Object...a){} public void error(String s,Object...a){} }; } }')
     (p / 'com/ikaris/core/IkarisBrand.java').write_text(brand_src)
     (p / 'com/ikaris/core/IkarisAuditLogger.java').write_text('package com.ikaris.core; public final class IkarisAuditLogger { public static void logGeneral(String s){} }')
     (p / 'com/ikaris/core/IkarisServerHooks.java').write_text('package com.ikaris.core; import org.bukkit.plugin.Plugin; public final class IkarisServerHooks { public static Plugin internalPlugin(){ return null; } }')
-    (p / 'com/ikaris/core/concurrent/IkarisExecutors.java').write_text('package com.ikaris.core.concurrent; import java.util.concurrent.CompletableFuture; public final class IkarisExecutors { public static CompletableFuture<Void> runIo(Runnable r){ return CompletableFuture.completedFuture(null); } }')
+    (p / 'com/ikaris/core/concurrent/IkarisExecutors.java').write_text('package com.ikaris.core.concurrent; import java.util.concurrent.*; public final class IkarisExecutors { public static CompletableFuture<Void> runIo(Runnable r){ return CompletableFuture.completedFuture(null); } public static ScheduledExecutorService scheduledPool(){ return null; } }')
     (p / 'com/ikaris/core/config/IkarisConfig.java').write_text('''
 package com.ikaris.core.config;
 public final class IkarisConfig {
     public static boolean discordWebhookEnabled(){ return false; }
     public static String discordWebhookUrl(){ return ""; }
     public static boolean autoUpnp(){ return false; }
+    public static boolean lanBroadcast(){ return false; }
     public static boolean connectionThrottlePerIp(){ return true; }
     public static int maxConnectionsPerIpPerSec(){ return 1; }
     public static boolean altAccountDiscordAlerts(){ return false; }
@@ -42,7 +44,7 @@ public final class IkarisConfig {
 ''')
     (p / 'com/ikaris/core/network/IkarisAntiCheatBridge.java').write_text('package com.ikaris.core.network; public final class IkarisAntiCheatBridge { public static boolean isSuspect(String n){ return false; } }')
     (p / 'org/bukkit/BanList.java').write_text('package org.bukkit; public interface BanList<T> { enum Type { NAME, IP } boolean isBanned(String s); }')
-    (p / 'org/bukkit/Bukkit.java').write_text('package org.bukkit; import org.bukkit.plugin.*; public final class Bukkit { public static boolean isPrimaryThread(){ return true; } public static int getPort(){ return 25565; } public static BanList<String> getBanList(BanList.Type t){ return null; } public static PluginManager getPluginManager(){ return null; } public static BukkitScheduler getScheduler(){ return null; } }')
+    (p / 'org/bukkit/Bukkit.java').write_text('package org.bukkit; import org.bukkit.plugin.*; public final class Bukkit { public static boolean isPrimaryThread(){ return true; } public static int getPort(){ return 25565; } public static String getMotd(){ return "IkarisMC Test"; } public static BanList<String> getBanList(BanList.Type t){ return null; } public static PluginManager getPluginManager(){ return null; } public static BukkitScheduler getScheduler(){ return null; } }')
     (p / 'org/bukkit/plugin/Plugin.java').write_text('package org.bukkit.plugin; public interface Plugin { boolean isEnabled(); }')
     (p / 'org/bukkit/plugin/PluginManager.java').write_text('package org.bukkit.plugin; import org.bukkit.event.Listener; public interface PluginManager { void registerEvents(Listener l, Plugin p); }')
     (p / 'org/bukkit/plugin/BukkitScheduler.java').write_text('package org.bukkit.plugin; public interface BukkitScheduler { void runTask(Plugin p, Runnable r); }')
@@ -68,6 +70,7 @@ public final class IkarisConfig {
     (p / 'com/ikaris/core/network/IkarisDiscordAlerts.java').write_text(discord_src)
     (p / 'com/ikaris/core/network/IkarisSecurityMonitor.java').write_text(security_src)
     (p / 'com/ikaris/core/network/IkarisNetworkManager.java').write_text(net_src)
+    (p / 'com/ikaris/core/network/IkarisLanBroadcaster.java').write_text(lan_src)
 
     (p / 'com/ikaris/core/network/Check.java').write_text('''
 package com.ikaris.core.network;
@@ -134,6 +137,26 @@ public class Check {
         // Once old entries expire, new IP succeeds and stale entries are pruned
         ok(!IkarisNetworkManager.isRateLimited(win, burst, 1, 6200L), "allowed once old windows expire");
         ok(win.size() == 1, "expired entries pruned cleanly");
+
+        // 6. Local hosting: LAN broadcast packet format & sanitization
+        ok("[MOTD]My Server[/MOTD][AD]25565[/AD]".equals(IkarisLanBroadcaster.formatPacket("My Server", 25565)), "LAN packet format");
+        ok("[MOTD]Clean[/MOTD][AD]25566[/AD]".equals(IkarisLanBroadcaster.formatPacket("[MOTD]Clean[/MOTD]\\n", 25566)), "LAN strips tags and newlines");
+        ok("[MOTD]IkarisMC Server[/MOTD][AD]25565[/AD]".equals(IkarisLanBroadcaster.formatPacket("  ", 25565)), "LAN fallback MOTD");
+
+        // 7. CGNAT / private WAN IP detection
+        ok(IkarisNetworkManager.isCgnatOrPrivateIp("100.64.12.34"), "RFC 6598 CGNAT detected");
+        ok(IkarisNetworkManager.isCgnatOrPrivateIp("100.127.255.1"), "RFC 6598 top bound");
+        ok(!IkarisNetworkManager.isCgnatOrPrivateIp("100.128.0.1"), "public 100.128 not CGNAT");
+        ok(IkarisNetworkManager.isCgnatOrPrivateIp("192.168.1.1"), "private 192.168 detected");
+        ok(IkarisNetworkManager.isCgnatOrPrivateIp("10.0.0.1"), "private 10.x detected");
+        ok(IkarisNetworkManager.isCgnatOrPrivateIp("172.20.5.5"), "private 172.16-31 detected");
+        ok(!IkarisNetworkManager.isCgnatOrPrivateIp("49.36.120.44"), "public IP not CGNAT");
+
+        // 8. UPnP IGDv2 controlURL preference
+        String igdXml = "<service><serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType><controlURL>/ctl1</controlURL></service>"
+                + "<service><serviceType>urn:schemas-upnp-org:service:WANIPConnection:2</serviceType><controlURL>/ctl2</controlURL></service>";
+        String[] parsed = IkarisNetworkManager.parseControlUrl("http://192.168.1.1:5000/desc.xml", igdXml);
+        ok(parsed != null && parsed[0].equals("http://192.168.1.1:5000/ctl2") && parsed[1].endsWith(":2"), "prefers IGDv2 WANIPConnection:2");
 
         System.out.println("Security and network passed");
     }

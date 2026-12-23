@@ -104,6 +104,7 @@ public final class IkarisServerHooks implements Listener {
         try {
             onServerBoot();
             registerListeners();
+            com.ikaris.core.concurrent.IkarisPluginProfiler.refreshPluginPrefixes();
             LOGGER.info("IkarisMC server lifecycle hooks registered.");
         } catch (Throwable error) {
             serverBooted = false;
@@ -114,6 +115,7 @@ public final class IkarisServerHooks implements Listener {
 
     public static void onServerBoot() {
         IkarisBrand.verifyIntegrity();
+        com.ikaris.core.concurrent.IkarisPluginProfiler.captureMainThread(Thread.currentThread());
         IkarisConfig.load();
         IkarisProfiles.applyIfNeeded();
         IkarisAuditLogger.initLogFiles();
@@ -286,7 +288,7 @@ public final class IkarisServerHooks implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerJoinTabPing(PlayerJoinEvent event) {
-        com.ikaris.core.concurrent.IkarisBurstGuard.recordJoin();
+        com.ikaris.core.concurrent.IkarisNmsHooks.onBurstSignal(com.ikaris.core.concurrent.IkarisNmsHooks.BurstKind.JOIN);
         if (!IkarisConfig.tabPingIndicator() || hasExternalTabPlugin() || internalPlugin == null) return;
         Player p = event.getPlayer();
         Bukkit.getScheduler().runTaskLater(internalPlugin, () -> {
@@ -298,7 +300,7 @@ public final class IkarisServerHooks implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPlayerTeleportBurst(org.bukkit.event.player.PlayerTeleportEvent event) {
-        com.ikaris.core.concurrent.IkarisBurstGuard.recordTeleport();
+        com.ikaris.core.concurrent.IkarisNmsHooks.onBurstSignal(com.ikaris.core.concurrent.IkarisNmsHooks.BurstKind.TELEPORT);
     }
 
     private static boolean isAdmin(CommandSender sender, String extraPerm) {
@@ -389,9 +391,47 @@ public final class IkarisServerHooks implements Listener {
         }
         if (com.ikaris.core.concurrent.IkarisTickBudget.shouldRunPhase(20, com.ikaris.core.concurrent.IkarisTickBudget.PHASE_PERF_HOUSEKEEPING)) {
             com.ikaris.core.concurrent.IkarisTickProfiler.Snapshot snap = com.ikaris.core.concurrent.IkarisTickProfiler.cached();
+            double[] tpsArr = Bukkit.getTPS();
+            double curTps = tpsArr.length > 0 ? Math.min(20.0D, tpsArr[0]) : 20.0D;
+            double avgMspt = Bukkit.getAverageTickTime();
+            int chunksNow = 0;
+            int entitiesNow = 0;
+            for (World w : Bukkit.getWorlds()) {
+                chunksNow += w.getChunkCount();
+                entitiesNow += w.getEntityCount();
+            }
+            com.ikaris.core.network.IkarisMetricsServer.updateCachedWorldStats(
+                    curTps, avgMspt, Bukkit.getOnlinePlayers().size(), chunksNow, entitiesNow);
+            com.ikaris.core.network.IkarisChunkPacer.updateFromLive(
+                    IkarisProfiles.resolve(IkarisConfig.performanceProfile()), avgMspt);
             if (snap.samples() > 0) {
                 com.ikaris.core.concurrent.IkarisEntityBudget.update(
                         snap.p95Ms(), snap.jitterMs(), com.ikaris.core.concurrent.IkarisBurstGuard.isBurstActive());
+            }
+            // Opt-in richer Discord alerts (memory leak suspect & sustained high ping/jitter)
+            if (IkarisConfig.discordWebhookEnabled() && IkarisConfig.discordWebhookMemoryLeakAlerts()) {
+                var mem = com.ikaris.core.concurrent.IkarisMemoryGuard.snapshot();
+                if (mem.status() == com.ikaris.core.concurrent.IkarisMemoryGuard.Status.LEAK_SUSPECT) {
+                    com.ikaris.core.network.IkarisDiscordAlerts.send("memory_leak", "IkarisMC Memory Leak Suspect",
+                            String.format("Heap: %d/%d MB (%.0f%%) | GC: %.1f%% | Rising baseline streak: %d",
+                                    mem.usedMb(), mem.maxMb(), mem.usedPercent(), mem.gcTimePercent(), mem.risingBaselineStreak()),
+                            0xE67E22);
+                }
+            }
+            if (IkarisConfig.discordWebhookEnabled() && IkarisConfig.discordWebhookHighPingAlerts()) {
+                var ping = com.ikaris.core.network.IkarisPingMonitor.globalSnapshot(avgMspt);
+                if (ping.players() > 0 && ping.avgMs() >= IkarisConfig.discordWebhookHighPingMs()) {
+                    if (++highPingStreak >= 3) {
+                        com.ikaris.core.network.IkarisDiscordAlerts.send("high_ping", "IkarisMC Sustained High Ping Alert",
+                                String.format("Players: %d | Avg: %.0fms | p95: %dms | Jitter: %.1fms | MSPT: %.1fms | %s",
+                                        ping.players(), ping.avgMs(), ping.p95Ms(), ping.avgJitterMs(), avgMspt, ping.diagnosis()),
+                                0xF1C40F);
+                    }
+                } else {
+                    highPingStreak = 0;
+                }
+            } else {
+                highPingStreak = 0;
             }
         }
         IkarisPerformanceMonitor.onTick();
@@ -400,7 +440,10 @@ public final class IkarisServerHooks implements Listener {
         IkarisAdaptiveScaler.tick();
     }
 
+    private static int highPingStreak = 0;
+
     public static void onServerShutdown() {
+        highPingStreak = 0;
         try {
             IkarisAdaptiveScaler.shutdown(); // never leave a temporarily lowered mob cap behind
         } catch (Throwable ignored) {
@@ -409,6 +452,9 @@ public final class IkarisServerHooks implements Listener {
         TPS_BARS.clear();
         IkarisAutoRestart.clearBar();
         IkarisNetworkManager.onShutdown();
+        com.ikaris.core.network.IkarisMetricsServer.stop();
+        com.ikaris.core.network.IkarisChunkPacer.reset();
+        com.ikaris.core.concurrent.IkarisPluginProfiler.shutdown();
         IkarisWatchdog.stop();
         IkarisEntityManager.clear();
         IkarisLagGuard.clear();
