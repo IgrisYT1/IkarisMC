@@ -15,3 +15,11 @@ Everything you need to configure, tune, build, and maintain **IkarisMC 1.2.3**.
 | [CHANGELOG.md](../CHANGELOG.md) | Full release history |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Pull request rules and plugin/farm safety contract |
 | [SECURITY.md](../SECURITY.md) | Vulnerability reporting and admin checklist |
+
+## Highlights in 1.2.3
+
+- **Live Web Dashboard** (`network.metrics-enabled: true` → `http://127.0.0.1:9100`)
+- **Lag Shield** (`lag-guard.runaway-shield-enabled: true`) — per-chunk runaway pile-up protection
+- **Vanilla+ QoL** (`IkarisVanillaPlus`) & **Bedrock 13-pose armor stands** (`gameplay.armor-stand-poses: true`)
+- **Live Nether/End toggles** (`/ikaris dimension`) & **Identity card** (`/ikaris about`)
+- **Live `PlayerChunkSender` batch pacing** & Paper `v3` defaults (`config-version: 10`)

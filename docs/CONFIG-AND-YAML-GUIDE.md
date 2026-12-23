@@ -4,12 +4,12 @@
 
 ## Section Order (A–Z)
 
-1. `alerts` — Discord webhooks (alt, anti-cheat, emergency save, grief, TPS)
+1. `alerts` — Discord webhooks (alt, anti-cheat, emergency save, grief, high ping, memory leak, TPS)
 2. `display` — Tab ping indicator
-3. `gameplay` — Doors, anvils, spawners, item frames, grief toggles
-4. `lag-guard` — Emergency MSPT spike protections
+3. `gameplay` — Doors, anvils, spawners, armor stand poses, Vanilla+ QoL (right-click harvest, sleep %, sit on stairs, lock frames, leash villagers, death graves), grief toggles
+4. `lag-guard` — Emergency MSPT spike protections & per-chunk Lag Shield (`runaway-shield-*`)
 5. `logging` — Categorized async audit logs & retention
-6. `network` — Optional UPnP port forwarding
+6. `network` — Optional UPnP (IGDv2/IGDv1 + CGNAT), LAN discovery, and Live Web Dashboard / metrics (`metrics-*`)
 7. `performance` — Hardware profile, load governor, threading, AI optimizer, watchdog, chunk timing
 8. `security` — Command whitelist, seed protection, per-IP login throttle
 9. `server-yamls` — **Direct two-way mirror of every server YAML file**
@@ -41,5 +41,10 @@ IkarisMC automatically discovers and mirrors every server YAML file into `ikaris
 - `/ikaris yaml sync` — Imports newly added keys from disk and pushes any `ikaris.yml` edits back atomically.
 - `/ikaris reload` — Reloads `ikaris/ikaris.yml`, syncs all server YAML files two-way, and applies profile changes if changed.
 - `/ikaris help [section]` — Shows a concise toggle summary or every sorted key in one section (reads from memory; zero disk I/O).
+
+## Schema Version & Dimension Sync (`config-version: 10`)
+
+- `IkarisConfigMigrator` tracks `config-version: 10` at the top of `ikaris/ikaris.yml`, creates a one-time `.v<old>.bak` backup before upgrading, migrates renamed keys, preserves custom values, and fills in new defaults automatically.
+- `IkarisDimensionManager` keeps `allow-nether` and `allow-end` in `server.properties` two-way synced with `bukkit.yml` (`settings.allow-end`), preserving comments and line endings. Toggle live without restarting via `/ikaris dimension [status | nether|end <on|off|evacuate>]`.
 
 All writes to `ikaris/ikaris.yml`, `players/cmd-whitelist.json`, mirrored server YAML files, and profile markers are **atomic** (temp file + replace/atomic move) so crashes never leave half-written configs.
