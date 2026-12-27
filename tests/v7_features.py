@@ -201,8 +201,8 @@ public class CheckV7 {
         old.set("custom.keep-me", "yes");
         var res = IkarisConfigMigrator.migrate(old, IkarisConfigMigrator.CURRENT_VERSION);
         ok(res.migrated(), "migration ran");
-        ok(res.fromVersion() == 1 && res.toVersion() == 10, "v1 -> v10");
-        ok(Integer.valueOf(10).equals(old.get("config-version")), "config-version stamped to 10");
+        ok(res.fromVersion() == 1 && res.toVersion() == 11, "v1 -> v11");
+        ok(Integer.valueOf(11).equals(old.get("config-version")), "config-version stamped to 11");
         ok(Boolean.FALSE.equals(old.get("display.tab-ping-indicator")), "tab-ping-indicator migrated");
         ok(!old.contains("gameplay.tab-ping-indicator"), "old tab-ping-indicator removed");
         ok(Boolean.FALSE.equals(old.get("security.cmd-whitelist-enabled")), "cmd-whitelist migrated");
@@ -225,6 +225,7 @@ public class CheckV7 {
         ok(IkarisChunkPacer.computePacingPercent(true, 5.0, 15.0) == 65, "burst reduces to 65%");
         ok(IkarisChunkPacer.computePacingPercent(false, 40.0, 15.0) == 55, "high jitter reduces to 55%");
         ok(IkarisChunkPacer.computePacingPercent(false, 5.0, 48.0) == 60, "high mspt reduces to 60%");
+        ok(IkarisChunkPacer.computePacingPercent(false, 5.0, 43.0, 90.0) == 50, "high mspt + high heap reduces to 50%");
         IkarisChunkPacer.update(55.0, true, 10.0, 20.0);
         ok(IkarisChunkPacer.isPacingActive() && IkarisChunkPacer.effectiveSendRate() < 40.0, "live pacing active");
         ok(Math.abs(IkarisChunkPacer.paceBatchSize(20.0F) - 13.0F) < 0.01F, "burst scales batch size to 65%");
@@ -265,14 +266,24 @@ public class CheckV7 {
         ok(win.jvmFlags().contains("G1HeapRegionSize=16M"), "large heap G1 region");
         ok(!win.sysctlBlock().startsWith("sudo "), "no sudo on Windows");
 
-        // 5. IkarisMetricsServer: Live Web Dashboard, /health, /metrics, /metrics.json, /api/dimension + Bearer auth
+        // 5. IkarisMetricsServer: Live Web Dashboard, /health, /metrics, /metrics.json, /api/dimension, history, logs, toggle, kick, bundle
         IkarisPingMonitor.clear();
         IkarisPingMonitor.record(UUID.randomUUID(), 42);
+        IkarisMetricsServer.clearHistory();
         IkarisMetricsServer.updateCachedWorldStats(19.95, 11.2, 5, 420, 180);
         IkarisMetricsServer.updateCachedDashboardContext("world (1,2)", true, true, 2L, 15L, "world (1,2) TNT: 40 (trimmed 8)",
                 java.util.List.of(new IkarisMetricsServer.PlayerEntry("Steve", 42)));
+        IkarisMetricsServer.updateCachedFeatureStates(Map.of("lag-shield", true));
         final boolean[] toggled = new boolean[1];
+        final boolean[] featToggled = new boolean[1];
+        final boolean[] kicked = new boolean[1];
         IkarisMetricsServer.setDimensionToggleHandler((dim, en) -> { toggled[0] = "end".equals(dim) && !en; return true; });
+        IkarisMetricsServer.setFeatureToggleHandler((k, en) -> { featToggled[0] = "lag-shield".equals(k) && !en; return true; });
+        IkarisMetricsServer.setPlayerKickHandler((n, r) -> { kicked[0] = "Steve".equals(n); return true; });
+        IkarisMetricsServer.setLogSupplier(() -> java.util.List.of("[12:00:00] [LAG_SHIELD] test line"));
+        IkarisMetricsServer.setRedactedConfigSupplier(() -> "alerts:\\n  discord-webhook-url: https://discord.com/api/webhooks/123/abc\\nnetwork:\\n  metrics-token: \\"secret-token\\"\\n");
+        String redacted = IkarisMetricsServer.redactSecrets("discord-webhook-url: \\"https://discord.com/x\\"\\nmetrics-token: \\"my-secret\\"");
+        ok(!redacted.contains("discord.com") && !redacted.contains("my-secret") && redacted.contains("<REDACTED>"), "secrets redacted in bundle");
         int freePort;
         try (ServerSocket ss = new ServerSocket(0)) {
             freePort = ss.getLocalPort();
@@ -283,7 +294,7 @@ public class CheckV7 {
             HttpClient client = HttpClient.newHttpClient();
             var dash = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + freePort + "/")).build(),
                     HttpResponse.BodyHandlers.ofString());
-            ok(dash.statusCode() == 200 && dash.body().contains("IkarisMC Live Dashboard") && dash.body().contains("msptChart"), "dashboard HTML served");
+            ok(dash.statusCode() == 200 && dash.body().contains("IkarisMC Live Dashboard") && dash.body().contains("msptChart") && dash.body().contains("logBox"), "dashboard HTML served");
 
             var unauth = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + freePort + "/health")).build(),
                     HttpResponse.BodyHandlers.ofString());
@@ -300,6 +311,33 @@ public class CheckV7 {
                     HttpResponse.BodyHandlers.ofString());
             ok(toggleRes.statusCode() == 200 && toggled[0] && toggleRes.body().contains("\\"endEnabled\\":false"), "dimension toggle works live");
 
+            var featRes = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + freePort + "/api/toggle?key=lag-shield&enabled=false"))
+                    .header("Authorization", "Bearer secret-token")
+                    .POST(HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            ok(featRes.statusCode() == 200 && featToggled[0], "feature toggle endpoint works");
+
+            var kickRes = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + freePort + "/api/kick?name=Steve"))
+                    .header("Authorization", "Bearer secret-token")
+                    .POST(HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            ok(kickRes.statusCode() == 200 && kicked[0], "kick endpoint works");
+
+            var histRes = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + freePort + "/api/history"))
+                    .header("Authorization", "Bearer secret-token").build(),
+                    HttpResponse.BodyHandlers.ofString());
+            ok(histRes.statusCode() == 200 && histRes.body().contains("\\"mspt\\":11.20"), "24h history endpoint served");
+
+            var logsRes = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + freePort + "/api/logs"))
+                    .header("Authorization", "Bearer secret-token").build(),
+                    HttpResponse.BodyHandlers.ofString());
+            ok(logsRes.statusCode() == 200 && logsRes.body().contains("LAG_SHIELD"), "logs tail endpoint served");
+
+            var bundleRes = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + freePort + "/api/bundle"))
+                    .header("Authorization", "Bearer secret-token").build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            ok(bundleRes.statusCode() == 200 && bundleRes.body().length > 100 && bundleRes.body()[0] == 'P' && bundleRes.body()[1] == 'K', "diagnostic zip bundle served");
+
             var prom = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + freePort + "/metrics"))
                     .header("Authorization", "Bearer secret-token").build(),
                     HttpResponse.BodyHandlers.ofString());
@@ -315,7 +353,8 @@ public class CheckV7 {
             ok(json.body().contains("\\"lagShieldAlerts\\":2") && json.body().contains("\\"netherEnabled\\":true") && json.body().contains("\\"endEnabled\\":false"), "dashboard JSON context included");
             ok(json.body().contains("\\"Steve\\""), "player ping list included");
         } finally {
-            IkarisMetricsServer.setDimensionToggleHandler(null);
+            IkarisMetricsServer.clearHandlers();
+            IkarisMetricsServer.clearHistory();
             IkarisMetricsServer.stop();
         }
         ok(!IkarisMetricsServer.isRunning(), "metrics server stopped cleanly");
@@ -487,14 +526,18 @@ with TemporaryDirectory() as sd:
     (sp / 'org/slf4j/Logger.java').write_text('package org.slf4j; public interface Logger { void warn(String s); }')
     (sp / 'org/slf4j/LoggerFactory.java').write_text('package org.slf4j; public final class LoggerFactory { public static Logger getLogger(Class<?> c) { return s -> {}; } }')
     (sp / 'org/bukkit/ChatColor.java').write_text('package org.bukkit; public enum ChatColor { RED, YELLOW; }')
-    (sp / 'org/bukkit/Chunk.java').write_text('package org.bukkit; import org.bukkit.entity.Entity; public interface Chunk { int getX(); int getZ(); boolean isEntitiesLoaded(); Entity[] getEntities(); }')
-    (sp / 'org/bukkit/World.java').write_text('package org.bukkit; import java.util.UUID; public interface World { UUID getUID(); String getName(); Chunk[] getLoadedChunks(); }')
-    (sp / 'org/bukkit/entity/Entity.java').write_text('package org.bukkit.entity; import java.util.List; public interface Entity { boolean isValid(); void remove(); String getCustomName(); List<Entity> getPassengers(); }')
+    (sp / 'org/bukkit/Material.java').write_text('package org.bukkit; public enum Material { HOPPER, DISPENSER, DROPPER, CHEST, BARREL, FURNACE, SMOKER; }')
+    (sp / 'org/bukkit/Location.java').write_text('package org.bukkit; public class Location {}')
+    (sp / 'org/bukkit/block').mkdir(parents=True, exist_ok=True)
+    (sp / 'org/bukkit/block/BlockState.java').write_text('package org.bukkit.block; import org.bukkit.Material; public interface BlockState { Material getType(); }')
+    (sp / 'org/bukkit/Chunk.java').write_text('package org.bukkit; import org.bukkit.block.BlockState; import org.bukkit.entity.Entity; public interface Chunk { int getX(); int getZ(); boolean isEntitiesLoaded(); Entity[] getEntities(); BlockState[] getTileEntities(boolean snap); }')
+    (sp / 'org/bukkit/World.java').write_text('package org.bukkit; import java.util.*; import org.bukkit.entity.Player; public interface World { UUID getUID(); String getName(); Chunk[] getLoadedChunks(); List<Player> getPlayers(); }')
+    (sp / 'org/bukkit/entity/Entity.java').write_text('package org.bukkit.entity; import java.util.List; import org.bukkit.Location; public interface Entity { boolean isValid(); void remove(); String getCustomName(); List<Entity> getPassengers(); Location getLocation(); double getX(); double getZ(); }')
     (sp / 'org/bukkit/entity/AbstractArrow.java').write_text('package org.bukkit.entity; public interface AbstractArrow extends Entity {}')
     (sp / 'org/bukkit/entity/Item.java').write_text('package org.bukkit.entity; public interface Item extends Entity {}')
     (sp / 'org/bukkit/entity/TNTPrimed.java').write_text('package org.bukkit.entity; public interface TNTPrimed extends Entity {}')
     (sp / 'org/bukkit/entity/Vehicle.java').write_text('package org.bukkit.entity; public interface Vehicle extends Entity {}')
-    (sp / 'org/bukkit/entity/Player.java').write_text('package org.bukkit.entity; public interface Player extends Entity { boolean isOnline(); boolean isOp(); boolean hasPermission(String p); void sendMessage(String m); }')
+    (sp / 'org/bukkit/entity/Player.java').write_text('package org.bukkit.entity; public interface Player extends Entity { String getName(); boolean isOnline(); boolean isOp(); boolean hasPermission(String p); void sendMessage(String m); }')
     (sp / 'org/bukkit/Bukkit.java').write_text('package org.bukkit; import java.util.*; import org.bukkit.entity.Player; public final class Bukkit { public static Collection<Player> getOnlinePlayers(){return List.of();} public static List<World> getWorlds(){return List.of();} }')
     (sp / 'ShieldCheck.java').write_text('''
 import com.ikaris.entity.IkarisLagShield;
@@ -510,12 +553,12 @@ public class ShieldCheck {
         ok(!disabled.hasExcess(), "0 threshold disables category");
         IkarisLagShield.clear();
         for (int i = 1; i <= 7; i++) {
-            IkarisLagShield.recordAlert(new IkarisLagShield.AlertSnapshot("world", i, i, "TNT", 40 + i, 8 + i, i * 1000L));
+            IkarisLagShield.recordAlert(new IkarisLagShield.AlertSnapshot("world", i, i, "TNT", 40 + i, 8 + i, i * 1000L, "Steve (12m)", "hoppers=4"));
         }
         var snap = IkarisLagShield.snapshot();
         ok(snap.totalAlerts() == 7, "7 total alerts counted");
         ok(snap.recentAlerts().size() == 5, "recent alerts capped at 5");
-        ok(snap.lastAlert().contains("(7,7)"), "last alert reflects newest");
+        ok(snap.lastAlert().contains("(7,7)") && snap.lastAlert().contains("Steve (12m)") && snap.lastAlert().contains("hoppers=4"), "attribution included in lastAlert");
         IkarisLagShield.clear();
         System.out.println("Lag shield checks passed");
     }
@@ -528,9 +571,12 @@ public class ShieldCheck {
 # ---- IkarisVanillaPlus behavioral & contract test ------------------------------------------------
 vp_src = (srv / 'gameplay/IkarisVanillaPlus.java').read_text(encoding='utf-8')
 for key in ['gameplay.right-click-harvest', 'gameplay.sit-on-stairs', 'gameplay.lock-item-frames',
-            'gameplay.leash-villagers', 'gameplay.sleep-percentage', 'gameplay.death-graves']:
+            'gameplay.leash-villagers', 'gameplay.sleep-percentage', 'gameplay.death-graves',
+            'gameplay.grave-compass', 'gameplay.grave-expire-minutes', 'gameplay.tree-timber',
+            'gameplay.fast-leaf-decay', 'gameplay.xp-bottling', 'gameplay.ender-chest-command',
+            'gameplay.disabled-worlds']:
     assert key in cfg_src, f'Missing Vanilla+ config key: {key}'
-for tok in ['EntityDismountEvent', 'GRAVE_OWNER_KEY', 'SEAT_KEY', 'Material.STICK', 'Material.LEAD']:
+for tok in ['EntityDismountEvent', 'GRAVE_OWNER_KEY', 'GRAVE_CREATED_KEY', 'SEAT_KEY', 'Material.STICK', 'Material.LEAD', 'TIMBER_ACTIVE']:
     assert tok in vp_src, f'Missing Vanilla+ contract token: {tok}'
 assert 'IkarisVanillaPlus.register(plugin)' in hooks_src
 assert 'IkarisVanillaPlus.clear()' in hooks_src
@@ -539,61 +585,67 @@ with TemporaryDirectory() as vd:
     # Compile & run real IkarisVanillaPlus helper methods directly using minimal stubs
     for rel in [
         'com/ikaris/gameplay', 'com/ikaris/core/config', 'net/md_5/bungee/api/chat',
-        'org/bukkit/block/data/type', 'org/bukkit/entity', 'org/bukkit/event/block',
-        'org/bukkit/event/entity', 'org/bukkit/event/player', 'org/bukkit/inventory',
+        'org/bukkit/block/data/type', 'org/bukkit/command', 'org/bukkit/entity', 'org/bukkit/event/block',
+        'org/bukkit/event/entity', 'org/bukkit/event/player', 'org/bukkit/inventory/meta',
         'org/bukkit/persistence', 'org/bukkit/plugin', 'org/bukkit/scheduler'
     ]:
         (vp / rel).mkdir(parents=True, exist_ok=True)
     (vp / 'com/ikaris/gameplay/IkarisVanillaPlus.java').write_text(vp_src, encoding='utf-8')
     (vp / 'com/ikaris/core/IkarisServerHooks.java').write_text('package com.ikaris.core; import org.bukkit.plugin.Plugin; public final class IkarisServerHooks { public static Plugin internalPlugin(){return null;} }')
-    (vp / 'com/ikaris/core/config/IkarisConfig.java').write_text('package com.ikaris.core.config; public final class IkarisConfig { public static boolean deathGraves(){return false;} public static boolean rightClickHarvest(){return true;} public static boolean sitOnStairs(){return false;} public static boolean lockItemFrames(){return false;} public static boolean leashVillagers(){return false;} public static int sleepPercentage(){return 50;} }')
+    (vp / 'com/ikaris/core/config/IkarisConfig.java').write_text('package com.ikaris.core.config; import java.util.List; public final class IkarisConfig { public static boolean deathGraves(){return false;} public static boolean rightClickHarvest(){return true;} public static boolean sitOnStairs(){return false;} public static boolean lockItemFrames(){return false;} public static boolean leashVillagers(){return false;} public static int sleepPercentage(){return 50;} public static boolean graveCompass(){return false;} public static int graveExpireMinutes(){return 0;} public static boolean treeTimber(){return false;} public static boolean fastLeafDecay(){return false;} public static boolean xpBottling(){return false;} public static boolean enderChestCommand(){return false;} public static List<String> vanillaPlusDisabledWorlds(){return List.of();} }')
     (vp / 'net/md_5/bungee/api/ChatMessageType.java').write_text('package net.md_5.bungee.api; public enum ChatMessageType { ACTION_BAR }')
     (vp / 'net/md_5/bungee/api/chat/BaseComponent.java').write_text('package net.md_5.bungee.api.chat; public class BaseComponent {}')
     (vp / 'net/md_5/bungee/api/chat/TextComponent.java').write_text('package net.md_5.bungee.api.chat; public class TextComponent extends BaseComponent { public TextComponent(String s){} }')
     (vp / 'org/bukkit/ChatColor.java').write_text('package org.bukkit; public enum ChatColor { RED, YELLOW, GREEN, AQUA, GRAY }')
     (vp / 'org/bukkit/GameMode.java').write_text('package org.bukkit; public enum GameMode { CREATIVE, SURVIVAL }')
-    (vp / 'org/bukkit/Material.java').write_text('package org.bukkit; public enum Material { AIR, STONE, CHEST, STICK, LEAD, WHEAT, WHEAT_SEEDS, CARROTS, CARROT, POTATOES, POTATO, BEETROOTS, BEETROOT_SEEDS, NETHER_WART }')
+    (vp / 'org/bukkit/Material.java').write_text('package org.bukkit; public enum Material { AIR, STONE, OAK_LOG, CRIMSON_STEM, CHEST, STICK, LEAD, COMPASS, ENCHANTING_TABLE, GLASS_BOTTLE, EXPERIENCE_BOTTLE, WHEAT, WHEAT_SEEDS, CARROTS, CARROT, POTATOES, POTATO, BEETROOTS, BEETROOT_SEEDS, NETHER_WART }')
     (vp / 'org/bukkit/NamespacedKey.java').write_text('package org.bukkit; public class NamespacedKey { public NamespacedKey(String a, String b){} }')
-    (vp / 'org/bukkit/Location.java').write_text('package org.bukkit; public class Location { public Location(World w, double x, double y, double z){} public World getWorld(){return null;} public int getBlockX(){return 0;} public int getBlockY(){return 0;} public int getBlockZ(){return 0;} }')
-    (vp / 'org/bukkit/World.java').write_text('package org.bukkit; import java.util.*; import java.util.function.Consumer; import org.bukkit.block.Block; import org.bukkit.entity.*; import org.bukkit.inventory.ItemStack; public interface World { enum Environment { NORMAL } Environment getEnvironment(); List<Player> getPlayers(); <T extends Entity> T spawn(Location l, Class<T> c, Consumer<? super T> f); Block getBlockAt(int x, int y, int z); int getMinHeight(); int getMaxHeight(); void setTime(long t); void setStorm(boolean s); void setThundering(boolean t); void dropItemNaturally(Location l, ItemStack i); }')
+    (vp / 'org/bukkit/Location.java').write_text('package org.bukkit; public class Location { public Location(World w, double x, double y, double z){} public World getWorld(){return null;} public double getX(){return 0;} public double getY(){return 0;} public double getZ(){return 0;} public int getBlockX(){return 0;} public int getBlockY(){return 0;} public int getBlockZ(){return 0;} }')
+    (vp / 'org/bukkit/World.java').write_text('package org.bukkit; import java.util.*; import java.util.function.Consumer; import org.bukkit.block.Block; import org.bukkit.entity.*; import org.bukkit.inventory.ItemStack; public interface World { enum Environment { NORMAL } String getName(); Environment getEnvironment(); List<Player> getPlayers(); <T extends Entity> T spawn(Location l, Class<T> c, Consumer<? super T> f); Block getBlockAt(int x, int y, int z); int getMinHeight(); int getMaxHeight(); void setTime(long t); void setStorm(boolean s); void setThundering(boolean t); void dropItemNaturally(Location l, ItemStack i); }')
+    (vp / 'org/bukkit/command/CommandSender.java').write_text('package org.bukkit.command; public interface CommandSender { void sendMessage(String m); }')
     (vp / 'org/bukkit/block/BlockFace.java').write_text('package org.bukkit.block; public enum BlockFace { UP }')
     (vp / 'org/bukkit/block/BlockState.java').write_text('package org.bukkit.block; public interface BlockState { boolean update(boolean f, boolean p); }')
     (vp / 'org/bukkit/block/Chest.java').write_text('package org.bukkit.block; import org.bukkit.inventory.Inventory; import org.bukkit.persistence.PersistentDataContainer; public interface Chest extends BlockState { Inventory getBlockInventory(); PersistentDataContainer getPersistentDataContainer(); }')
     (vp / 'org/bukkit/block/data/BlockData.java').write_text('package org.bukkit.block.data; public interface BlockData {}')
     (vp / 'org/bukkit/block/data/Ageable.java').write_text('package org.bukkit.block.data; public interface Ageable extends BlockData { int getAge(); int getMaximumAge(); void setAge(int a); }')
     (vp / 'org/bukkit/block/data/Bisected.java').write_text('package org.bukkit.block.data; public interface Bisected extends BlockData { enum Half { TOP, BOTTOM } Half getHalf(); }')
+    (vp / 'org/bukkit/block/data/type/Leaves.java').write_text('package org.bukkit.block.data.type; import org.bukkit.block.data.BlockData; public interface Leaves extends BlockData { boolean isPersistent(); int getDistance(); }')
     (vp / 'org/bukkit/block/data/type/Slab.java').write_text('package org.bukkit.block.data.type; import org.bukkit.block.data.BlockData; public interface Slab extends BlockData { enum Type { TOP, BOTTOM, DOUBLE } Type getType(); }')
     (vp / 'org/bukkit/block/data/type/Stairs.java').write_text('package org.bukkit.block.data.type; import org.bukkit.block.data.Bisected; public interface Stairs extends Bisected {}')
-    (vp / 'org/bukkit/block/Block.java').write_text('package org.bukkit.block; import java.util.Collection; import org.bukkit.*; import org.bukkit.block.data.BlockData; import org.bukkit.inventory.ItemStack; public interface Block { Material getType(); void setType(Material m, boolean p); BlockState getState(); BlockData getBlockData(); void setBlockData(BlockData d, boolean p); Collection<ItemStack> getDrops(ItemStack t); Block getRelative(BlockFace f); Location getLocation(); World getWorld(); int getX(); int getY(); int getZ(); boolean isPassable(); }')
-    (vp / 'org/bukkit/persistence/PersistentDataType.java').write_text('package org.bukkit.persistence; public interface PersistentDataType<T,Z> { PersistentDataType<Byte,Byte> BYTE = new PersistentDataType<>(){}; PersistentDataType<String,String> STRING = new PersistentDataType<>(){}; }')
+    (vp / 'org/bukkit/block/Block.java').write_text('package org.bukkit.block; import java.util.Collection; import org.bukkit.*; import org.bukkit.block.data.BlockData; import org.bukkit.inventory.ItemStack; public interface Block { Material getType(); void setType(Material m, boolean p); BlockState getState(); BlockData getBlockData(); void setBlockData(BlockData d, boolean p); Collection<ItemStack> getDrops(ItemStack t); boolean breakNaturally(); boolean breakNaturally(ItemStack t); Block getRelative(BlockFace f); Block getRelative(int dx, int dy, int dz); Location getLocation(); World getWorld(); int getX(); int getY(); int getZ(); boolean isPassable(); }')
+    (vp / 'org/bukkit/persistence/PersistentDataType.java').write_text('package org.bukkit.persistence; public interface PersistentDataType<T,Z> { PersistentDataType<Byte,Byte> BYTE = new PersistentDataType<>(){}; PersistentDataType<Long,Long> LONG = new PersistentDataType<>(){}; PersistentDataType<String,String> STRING = new PersistentDataType<>(){}; }')
     (vp / 'org/bukkit/persistence/PersistentDataContainer.java').write_text('package org.bukkit.persistence; import org.bukkit.NamespacedKey; public interface PersistentDataContainer { <T,Z> boolean has(NamespacedKey k, PersistentDataType<T,Z> t); <T,Z> Z get(NamespacedKey k, PersistentDataType<T,Z> t); <T,Z> void set(NamespacedKey k, PersistentDataType<T,Z> t, Z v); }')
     (vp / 'org/bukkit/entity/Entity.java').write_text('package org.bukkit.entity; import org.bukkit.*; import org.bukkit.persistence.PersistentDataContainer; public interface Entity { java.util.UUID getUniqueId(); Location getLocation(); boolean isValid(); void remove(); boolean isInsideVehicle(); boolean addPassenger(Entity e); PersistentDataContainer getPersistentDataContainer(); }')
     (vp / 'org/bukkit/entity/ArmorStand.java').write_text('package org.bukkit.entity; public interface ArmorStand extends Entity { void setVisible(boolean v); void setGravity(boolean g); void setMarker(boolean m); void setSmall(boolean s); void setSilent(boolean s); }')
     (vp / 'org/bukkit/entity/ItemFrame.java').write_text('package org.bukkit.entity; public interface ItemFrame extends Entity { boolean isFixed(); void setFixed(boolean f); }')
     (vp / 'org/bukkit/entity/Villager.java').write_text('package org.bukkit.entity; public interface Villager extends Entity { boolean isLeashed(); boolean setLeashHolder(Entity e); }')
     (vp / 'org/bukkit/inventory/EquipmentSlot.java').write_text('package org.bukkit.inventory; public enum EquipmentSlot { HAND }')
-    (vp / 'org/bukkit/inventory/ItemStack.java').write_text('package org.bukkit.inventory; import org.bukkit.Material; public class ItemStack { public Material getType(){return null;} public int getAmount(){return 0;} public void setAmount(int a){} }')
+    (vp / 'org/bukkit/inventory/meta/ItemMeta.java').write_text('package org.bukkit.inventory.meta; public interface ItemMeta { void setDisplayName(String s); }')
+    (vp / 'org/bukkit/inventory/ItemStack.java').write_text('package org.bukkit.inventory; import org.bukkit.Material; import org.bukkit.inventory.meta.ItemMeta; public class ItemStack { public ItemStack(Material m, int a){} public Material getType(){return null;} public int getAmount(){return 0;} public void setAmount(int a){} public ItemMeta getItemMeta(){return null;} public void setItemMeta(ItemMeta m){} }')
     (vp / 'org/bukkit/inventory/Inventory.java').write_text('package org.bukkit.inventory; import java.util.HashMap; public interface Inventory { HashMap<Integer,ItemStack> addItem(ItemStack... i); }')
-    (vp / 'org/bukkit/inventory/PlayerInventory.java').write_text('package org.bukkit.inventory; public interface PlayerInventory { ItemStack getItemInMainHand(); }')
-    (vp / 'org/bukkit/entity/Player.java').write_text('package org.bukkit.entity; import net.md_5.bungee.api.ChatMessageType; import net.md_5.bungee.api.chat.BaseComponent; import org.bukkit.*; import org.bukkit.inventory.PlayerInventory; public interface Player extends Entity { interface Spigot { void sendMessage(ChatMessageType t, BaseComponent c); } boolean isOnline(); boolean isSleeping(); boolean isSneaking(); boolean isOp(); boolean hasPermission(String p); GameMode getGameMode(); PlayerInventory getInventory(); World getWorld(); void sendMessage(String m); Spigot spigot(); }')
+    (vp / 'org/bukkit/inventory/PlayerInventory.java').write_text('package org.bukkit.inventory; public interface PlayerInventory extends Inventory { ItemStack getItemInMainHand(); }')
+    (vp / 'org/bukkit/entity/Player.java').write_text('package org.bukkit.entity; import net.md_5.bungee.api.ChatMessageType; import net.md_5.bungee.api.chat.BaseComponent; import org.bukkit.*; import org.bukkit.command.CommandSender; import org.bukkit.inventory.*; public interface Player extends Entity, CommandSender { interface Spigot { void sendMessage(ChatMessageType t, BaseComponent c); } boolean isOnline(); boolean isSleeping(); boolean isSneaking(); boolean isOp(); boolean hasPermission(String p); GameMode getGameMode(); PlayerInventory getInventory(); Inventory getEnderChest(); void openInventory(Inventory i); int getLevel(); float getExp(); void giveExp(int x); void setCompassTarget(Location l); World getWorld(); Spigot spigot(); }')
     (vp / 'org/bukkit/event/Listener.java').write_text('package org.bukkit.event; public interface Listener {}')
     (vp / 'org/bukkit/event/EventPriority.java').write_text('package org.bukkit.event; public enum EventPriority { HIGH, MONITOR }')
     (vp / 'org/bukkit/event/EventHandler.java').write_text('package org.bukkit.event; import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) public @interface EventHandler { EventPriority priority() default EventPriority.HIGH; boolean ignoreCancelled() default false; }')
+    (vp / 'org/bukkit/event/Event.java').write_text('package org.bukkit.event; public abstract class Event {}')
     (vp / 'org/bukkit/event/block/Action.java').write_text('package org.bukkit.event.block; public enum Action { RIGHT_CLICK_BLOCK }')
-    (vp / 'org/bukkit/event/block/BlockBreakEvent.java').write_text('package org.bukkit.event.block; import org.bukkit.block.Block; import org.bukkit.entity.Player; public class BlockBreakEvent { public Block getBlock(){return null;} public Player getPlayer(){return null;} public void setCancelled(boolean b){} }')
+    (vp / 'org/bukkit/event/block/BlockBreakEvent.java').write_text('package org.bukkit.event.block; import org.bukkit.block.Block; import org.bukkit.entity.Player; import org.bukkit.event.Event; public class BlockBreakEvent extends Event { public BlockBreakEvent(Block b, Player p){} public Block getBlock(){return null;} public Player getPlayer(){return null;} public boolean isCancelled(){return false;} public void setCancelled(boolean b){} }')
     (vp / 'org/bukkit/event/entity/EntityDismountEvent.java').write_text('package org.bukkit.event.entity; import org.bukkit.entity.Entity; public class EntityDismountEvent { public Entity getEntity(){return null;} public Entity getDismounted(){return null;} }')
     (vp / 'org/bukkit/event/entity/PlayerDeathEvent.java').write_text('package org.bukkit.event.entity; import java.util.*; import org.bukkit.entity.Player; import org.bukkit.inventory.ItemStack; public class PlayerDeathEvent { public Player getEntity(){return null;} public List<ItemStack> getDrops(){return List.of();} }')
     (vp / 'org/bukkit/event/player/PlayerBedEnterEvent.java').write_text('package org.bukkit.event.player; import org.bukkit.entity.Player; public class PlayerBedEnterEvent { public enum BedEnterResult { OK } public Player getPlayer(){return null;} public BedEnterResult getBedEnterResult(){return BedEnterResult.OK;} }')
     (vp / 'org/bukkit/event/player/PlayerInteractEntityEvent.java').write_text('package org.bukkit.event.player; import org.bukkit.entity.*; import org.bukkit.inventory.EquipmentSlot; public class PlayerInteractEntityEvent { public EquipmentSlot getHand(){return null;} public Player getPlayer(){return null;} public Entity getRightClicked(){return null;} public void setCancelled(boolean b){} }')
     (vp / 'org/bukkit/event/player/PlayerInteractEvent.java').write_text('package org.bukkit.event.player; import org.bukkit.block.Block; import org.bukkit.entity.Player; import org.bukkit.event.block.Action; import org.bukkit.inventory.EquipmentSlot; public class PlayerInteractEvent { public Action getAction(){return null;} public EquipmentSlot getHand(){return null;} public Block getClickedBlock(){return null;} public Player getPlayer(){return null;} public void setCancelled(boolean b){} }')
     (vp / 'org/bukkit/event/player/PlayerQuitEvent.java').write_text('package org.bukkit.event.player; import org.bukkit.entity.Player; public class PlayerQuitEvent { public Player getPlayer(){return null;} }')
+    (vp / 'org/bukkit/event/player/PlayerRespawnEvent.java').write_text('package org.bukkit.event.player; import org.bukkit.entity.Player; public class PlayerRespawnEvent { public Player getPlayer(){return null;} }')
     (vp / 'org/bukkit/plugin/Plugin.java').write_text('package org.bukkit.plugin; public interface Plugin { boolean isEnabled(); }')
-    (vp / 'org/bukkit/plugin/PluginManager.java').write_text('package org.bukkit.plugin; import org.bukkit.event.Listener; public interface PluginManager { void registerEvents(Listener l, Plugin p); }')
+    (vp / 'org/bukkit/plugin/PluginManager.java').write_text('package org.bukkit.plugin; import org.bukkit.event.*; public interface PluginManager { void registerEvents(Listener l, Plugin p); void callEvent(Event e); }')
     (vp / 'org/bukkit/scheduler/BukkitScheduler.java').write_text('package org.bukkit.scheduler; import org.bukkit.plugin.Plugin; public interface BukkitScheduler { void runTaskLater(Plugin p, Runnable r, long d); }')
-    (vp / 'org/bukkit/Bukkit.java').write_text('package org.bukkit; import org.bukkit.plugin.PluginManager; import org.bukkit.scheduler.BukkitScheduler; public final class Bukkit { public static PluginManager getPluginManager(){return null;} public static BukkitScheduler getScheduler(){return null;} }')
+    (vp / 'org/bukkit/Bukkit.java').write_text('package org.bukkit; import org.bukkit.plugin.PluginManager; import org.bukkit.scheduler.BukkitScheduler; public final class Bukkit { public static World getWorld(String s){return null;} public static PluginManager getPluginManager(){return null;} public static BukkitScheduler getScheduler(){return null;} }')
     (vp / 'VpRealCheck.java').write_text('''
 import com.ikaris.gameplay.IkarisVanillaPlus;
 import org.bukkit.Material;
+import java.util.List;
 public class VpRealCheck {
     static void ok(boolean c, String m) { if (!c) throw new AssertionError(m); }
     public static void main(String[] args) {
@@ -609,11 +661,18 @@ public class VpRealCheck {
         ok(IkarisVanillaPlus.seedFor(Material.POTATOES) == Material.POTATO, "potatoes replants potato");
         ok(IkarisVanillaPlus.seedFor(Material.BEETROOTS) == Material.BEETROOT_SEEDS, "beetroots replants seeds");
         ok(IkarisVanillaPlus.seedFor(Material.NETHER_WART) == Material.NETHER_WART, "wart replants wart");
+        ok(IkarisVanillaPlus.isWorldDisabled("World_PvP", List.of("world_pvp")), "case-insensitive world disable");
+        ok(!IkarisVanillaPlus.isWorldDisabled("world", List.of("world_pvp")), "normal world enabled");
+        ok(!IkarisVanillaPlus.isGraveExpired(1000L, 9999999L, 0), "0 expire minutes never expires");
+        ok(IkarisVanillaPlus.isGraveExpired(1000L, 62_000L, 1), "1 min expiry works");
+        ok(IkarisVanillaPlus.isLogMaterial(Material.OAK_LOG) && IkarisVanillaPlus.isLogMaterial(Material.CRIMSON_STEM), "detects logs & stems");
+        ok(!IkarisVanillaPlus.isLogMaterial(Material.STONE), "stone is not a log");
+        ok(IkarisVanillaPlus.totalXpFor(0, 0f) == 0 && IkarisVanillaPlus.totalXpFor(10, 0f) == 160, "XP formula matches vanilla");
         System.out.println("Vanilla+ checks passed");
     }
 }
 ''')
-    vfiles = [str(x) for x in vp.rglob('*.java') if x.name != 'VpCheck.java']
+    vfiles = [str(x) for x in vp.rglob('*.java')]
     subprocess.run(['javac', *vfiles], cwd=vp, check=True)
     subprocess.run(['java', '-ea', 'VpRealCheck'], cwd=vp, check=True)
 

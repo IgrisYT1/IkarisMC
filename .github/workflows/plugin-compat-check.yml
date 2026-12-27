@@ -1,0 +1,68 @@
+name: Weekly Upstream & Plugin Compat Check
+
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      test_modrinth_plugins:
+        description: 'Download latest free Paper-compatible plugins from Modrinth into smoke test'
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  compat-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout IkarisMC
+        uses: actions/checkout@v4
+
+      - name: Setup Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: Run Verification Suites
+        run: |
+          for t in governor chunk_timings executors brand_and_hooks security_and_network signature_engine special_nms config_and_yaml ping_and_hotspots v7_features; do
+            python3 "tests/${t}.py"
+          done
+
+      - name: Check Latest Upstream Leaf ver/26.3 SHA
+        run: |
+          git ls-remote https://github.com/Winds-Studio/Leaf.git refs/heads/ver/26.3
+
+      - name: Download Optional Smoke-Test Plugins (Modrinth API)
+        if: ${{ inputs.test_modrinth_plugins != false }}
+        shell: bash
+        run: |
+          mkdir -p smoke-plugins
+          python3 - <<'PY'
+          import json, urllib.request
+          from pathlib import Path
+
+          out = Path("smoke-plugins")
+          slugs = ["luckperms", "viaversion", "chunky", "skinsrestorer"]
+          for slug in slugs:
+              try:
+                  url = f"https://api.modrinth.com/v2/project/{slug}/version?loaders=%5B%22paper%22,%22purpur%22,%22spigot%22%5D"
+                  req = urllib.request.Request(url, headers={"User-Agent": "IkarisMC-CI/1.2.0"})
+                  with urllib.request.urlopen(req, timeout=20) as r:
+                      versions = json.loads(r.read().decode("utf-8"))
+                  if not versions:
+                      print(f"::warning::No Paper-compatible Modrinth build found for {slug}")
+                      continue
+                  primary = next((f for f in versions[0]["files"] if f.get("primary")), versions[0]["files"][0])
+                  dest = out / primary["filename"]
+                  urllib.request.urlretrieve(primary["url"], dest)
+                  print(f"Downloaded {slug} -> {dest.name} ({dest.stat().st_size} bytes)")
+              except Exception as ex:
+                  print(f"::warning::Skipped {slug}: {ex}")
+          PY
+          ls -lh smoke-plugins/ || true
+
+      - name: Trigger Note
+        run: |
+          echo "To run a full live-jar plugin boot matrix, use build-ikaris.yml or drop smoke-plugins/*.jar into smoke/plugins/."

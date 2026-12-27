@@ -134,6 +134,52 @@ public final class IkarisServerHooks implements Listener {
             World.Environment env = "nether".equals(dim) ? World.Environment.NETHER : World.Environment.THE_END;
             return com.ikaris.gameplay.IkarisDimensionManager.setEnabled(env, enabled);
         });
+        com.ikaris.core.network.IkarisMetricsServer.setFeatureToggleHandler((key, enabled) -> {
+            String cfgKey = switch (key) {
+                case "lag-shield" -> "lag-guard.runaway-shield-enabled";
+                case "right-click-harvest" -> "gameplay.right-click-harvest";
+                case "sit-on-stairs" -> "gameplay.sit-on-stairs";
+                case "lock-item-frames" -> "gameplay.lock-item-frames";
+                case "leash-villagers" -> "gameplay.leash-villagers";
+                case "death-graves" -> "gameplay.death-graves";
+                case "armor-stand-poses" -> "gameplay.armor-stand-poses";
+                case "tree-timber" -> "gameplay.tree-timber";
+                case "fast-leaf-decay" -> "gameplay.fast-leaf-decay";
+                case "xp-bottling" -> "gameplay.xp-bottling";
+                default -> null;
+            };
+            if (cfgKey == null) return false;
+            Plugin pl = internalPlugin;
+            if (pl != null && pl.isEnabled()) {
+                Bukkit.getScheduler().runTask(pl, () -> IkarisConfig.applyValues(Map.of(cfgKey, enabled)));
+            } else {
+                IkarisConfig.applyValues(Map.of(cfgKey, enabled));
+            }
+            return true;
+        });
+        com.ikaris.core.network.IkarisMetricsServer.setPlayerKickHandler((name, reason) -> {
+            Plugin pl = internalPlugin;
+            if (pl == null || !pl.isEnabled()) return false;
+            Player target = Bukkit.getPlayerExact(name);
+            if (target == null || !target.isOnline()) return false;
+            String safeReason = (reason == null || reason.isBlank()) ? "Kicked from IkarisMC dashboard" : reason;
+            Bukkit.getScheduler().runTask(pl, () -> {
+                if (target.isOnline()) target.kickPlayer(safeReason);
+            });
+            return true;
+        });
+        com.ikaris.core.network.IkarisMetricsServer.setLogSupplier(IkarisAuditLogger::recentLines);
+        com.ikaris.core.network.IkarisMetricsServer.setRedactedConfigSupplier(IkarisConfig::readRawYamlText);
+        com.ikaris.core.network.IkarisMetricsServer.setReportTextSupplier(() -> {
+            var tick = com.ikaris.core.concurrent.IkarisTickProfiler.cached();
+            var mem = com.ikaris.core.concurrent.IkarisMemoryGuard.snapshot();
+            var shield = com.ikaris.entity.IkarisLagShield.snapshot();
+            return String.format(java.util.Locale.ROOT,
+                    "IkarisMC %s Diagnostic Report\nSmoothness: %d/100 | MSPT avg=%.2f p95=%.2f p99=%.2f jitter=%.2f\nHeap: %d/%d MB (%.1f%%) GC=%.1f%% Status=%s\nLag Shield: %d alerts, %d trimmed, last=%s\nOrphan loader: %s\n",
+                    IkarisBrand.VERSION, tick.smoothnessScore(), tick.avgMs(), tick.p95Ms(), tick.p99Ms(), tick.jitterMs(),
+                    mem.usedMb(), mem.maxMb(), mem.usedPercent(), mem.gcTimePercent(), mem.status().label(),
+                    shield.totalAlerts(), shield.totalTrimmed(), shield.lastAlert(), shield.orphanChunkLoader());
+        });
         IkarisAPI.setProvider(new IkarisAPI.Provider() {
             @Override public String version() { return IkarisBrand.VERSION; }
             @Override public String brand() { return IkarisBrand.SERVER_BRAND; }
@@ -440,6 +486,28 @@ public final class IkarisServerHooks implements Listener {
                     shieldSnap.totalTrimmed(),
                     shieldSnap.lastAlert(),
                     pEntries);
+            java.util.Map<String, Boolean> featStates = new java.util.LinkedHashMap<>();
+            featStates.put("lag-shield", IkarisConfig.runawayShieldEnabled());
+            featStates.put("right-click-harvest", IkarisConfig.rightClickHarvest());
+            featStates.put("sit-on-stairs", IkarisConfig.sitOnStairs());
+            featStates.put("lock-item-frames", IkarisConfig.lockItemFrames());
+            featStates.put("leash-villagers", IkarisConfig.leashVillagers());
+            featStates.put("death-graves", IkarisConfig.deathGraves());
+            featStates.put("armor-stand-poses", IkarisConfig.armorStandPoses());
+            featStates.put("tree-timber", IkarisConfig.treeTimber());
+            featStates.put("fast-leaf-decay", IkarisConfig.fastLeafDecay());
+            featStates.put("xp-bottling", IkarisConfig.xpBottling());
+            com.ikaris.core.network.IkarisMetricsServer.updateCachedFeatureStates(featStates);
+            int bkHours = IkarisConfig.autoBackupHours();
+            if (bkHours > 0) {
+                long nowMs = System.currentTimeMillis();
+                long intervalMs = bkHours * 3_600_000L;
+                if (lastAutoBackupMs == 0L) lastAutoBackupMs = nowMs;
+                else if ((nowMs - lastAutoBackupMs) >= intervalMs) {
+                    lastAutoBackupMs = nowMs;
+                    IkarisQolCommands.triggerScheduledBackup();
+                }
+            }
             com.ikaris.core.network.IkarisChunkPacer.updateFromLive(
                     IkarisProfiles.resolve(IkarisConfig.performanceProfile()), avgMspt);
             if (snap.samples() > 0) {
@@ -480,6 +548,7 @@ public final class IkarisServerHooks implements Listener {
     }
 
     private static int highPingStreak = 0;
+    private static long lastAutoBackupMs = 0L;
 
     public static long uptimeMs() {
         return Math.max(0L, System.currentTimeMillis() - START_MS);
@@ -488,6 +557,7 @@ public final class IkarisServerHooks implements Listener {
     public static void onServerShutdown() {
         IkarisIdentity.printShutdownBanner();
         highPingStreak = 0;
+        lastAutoBackupMs = 0L;
         try {
             IkarisAdaptiveScaler.shutdown(); // never leave a temporarily lowered mob cap behind
         } catch (Throwable ignored) {
@@ -496,7 +566,8 @@ public final class IkarisServerHooks implements Listener {
         TPS_BARS.clear();
         IkarisAutoRestart.clearBar();
         IkarisNetworkManager.onShutdown();
-        com.ikaris.core.network.IkarisMetricsServer.setDimensionToggleHandler(null);
+        com.ikaris.core.network.IkarisMetricsServer.clearHandlers();
+        com.ikaris.core.network.IkarisMetricsServer.clearHistory();
         com.ikaris.core.network.IkarisMetricsServer.stop();
         com.ikaris.core.network.IkarisChunkPacer.reset();
         com.ikaris.core.concurrent.IkarisPluginProfiler.shutdown();

@@ -29,12 +29,20 @@ import java.util.zip.ZipOutputStream;
  */
 public final class IkarisQolCommands {
 
-    private static final List<String> SUBCOMMANDS = List.of("about", "backup", "cmdwhitelist", "dimension", "doctor", "help", "host", "hotspots", "perf", "phases", "ping", "playit", "plugins", "reload", "report", "tune", "yaml");
+    private static final List<String> SUBCOMMANDS = List.of("about", "backup", "bench", "cmdwhitelist", "dashboard", "dimension", "doctor", "ec", "grave", "help", "host", "hotspots", "perf", "phases", "ping", "playit", "plugins", "reload", "report", "setup", "sit", "tune", "worlds", "yaml");
     private static final List<String> HELP_SECTIONS = List.of("alerts", "display", "gameplay", "lag-guard", "logging", "network", "performance", "security", "server-yamls", "world-rules", "experimental-unsafe");
     private static final AtomicBoolean BACKUP_RUNNING = new AtomicBoolean(false);
     private static final DateTimeFormatter BACKUP_TS = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss");
 
     private IkarisQolCommands() {}
+
+    /** Runs an automatic scheduled backup in the background (called from IkarisServerHooks). */
+    public static void triggerScheduledBackup() {
+        if (!BACKUP_RUNNING.compareAndSet(false, true)) return;
+        IkarisExecutors.runIo(() -> runBackupAsync(null)).whenComplete((ignored, failure) -> {
+            if (failure != null) BACKUP_RUNNING.set(false);
+        });
+    }
 
     public static void register(CommandMap map) {
         Command ikarisCmd = new Command("ikaris") {
@@ -46,6 +54,34 @@ public final class IkarisQolCommands {
                 }
                 if (args.length > 0 && (args[0].equalsIgnoreCase("about") || args[0].equalsIgnoreCase("info") || args[0].equalsIgnoreCase("brand"))) {
                     com.ikaris.core.IkarisIdentity.sendAboutCard(sender);
+                    return true;
+                }
+                if (args.length > 0 && args[0].equalsIgnoreCase("bench")) {
+                    IkarisDiagnostics.runBenchmarkAsync(sender);
+                    return true;
+                }
+                if (args.length > 0 && args[0].equalsIgnoreCase("dashboard")) {
+                    IkarisDiagnostics.sendDashboardInfo(sender);
+                    return true;
+                }
+                if (args.length > 0 && args[0].equalsIgnoreCase("ec")) {
+                    com.ikaris.gameplay.IkarisVanillaPlus.handleEnderChestCommand(sender);
+                    return true;
+                }
+                if (args.length > 0 && args[0].equalsIgnoreCase("grave")) {
+                    com.ikaris.gameplay.IkarisVanillaPlus.handleGraveCommand(sender);
+                    return true;
+                }
+                if (args.length > 0 && args[0].equalsIgnoreCase("setup")) {
+                    IkarisDiagnostics.handleSetup(sender, args);
+                    return true;
+                }
+                if (args.length > 0 && args[0].equalsIgnoreCase("sit")) {
+                    com.ikaris.gameplay.IkarisVanillaPlus.handleSitCommand(sender);
+                    return true;
+                }
+                if (args.length > 0 && args[0].equalsIgnoreCase("worlds")) {
+                    IkarisDiagnostics.sendWorldsSummary(sender);
                     return true;
                 }
                 if (args.length > 0 && (args[0].equalsIgnoreCase("dimension") || args[0].equalsIgnoreCase("dim"))) {
@@ -132,6 +168,9 @@ public final class IkarisQolCommands {
                             com.ikaris.core.concurrent.IkarisChunkTimings.isSampling() ? "sampling" : "idle",
                             shield.totalAlerts(), shield.totalTrimmed(),
                             Runtime.getRuntime().maxMemory() / (1024L * 1024L), pingSummary, pluginSummary));
+                    if (!"None".equals(shield.orphanChunkLoader())) {
+                        sender.sendMessage(ChatColor.YELLOW + "Orphan Chunk Loader: " + shield.orphanChunkLoader());
+                    }
                     return true;
                 }
                 if (args.length > 0 && args[0].equalsIgnoreCase("doctor")) {
@@ -167,6 +206,10 @@ public final class IkarisQolCommands {
                     return true;
                 }
                 if (args.length > 0 && args[0].equalsIgnoreCase("backup")) {
+                    if (args.length > 1 && args[1].equalsIgnoreCase("preview")) {
+                        IkarisDiagnostics.previewBackup(sender, args.length > 2 ? args[2] : null);
+                        return true;
+                    }
                     if (!BACKUP_RUNNING.compareAndSet(false, true)) {
                         sender.sendMessage(ChatColor.YELLOW + "A backup is already running.");
                         return true;
@@ -180,7 +223,7 @@ public final class IkarisQolCommands {
                     });
                     return true;
                 }
-                sender.sendMessage(ChatColor.AQUA + "IkarisMC | /ikaris <backup|cmdwhitelist|doctor|help|host|hotspots|perf|phases|ping|playit|plugins|reload|report|tune|yaml> | /tps | /tpsbar | /threads | /entities | /creator");
+                sender.sendMessage(ChatColor.AQUA + "IkarisMC | /ikaris <" + String.join("|", SUBCOMMANDS) + "> | /tps | /tpsbar | /threads | /entities | /creator");
                 return true;
             }
 
@@ -192,6 +235,20 @@ public final class IkarisQolCommands {
                     List<String> out = new ArrayList<>();
                     for (String sub : SUBCOMMANDS) {
                         if (sub.startsWith(prefix)) out.add(sub);
+                    }
+                    return out;
+                }
+                if (args.length == 2 && args[0].equalsIgnoreCase("backup")) {
+                    return "preview".startsWith(args[1].toLowerCase()) ? List.of("preview") : List.of();
+                }
+                if (args.length == 2 && args[0].equalsIgnoreCase("grave")) {
+                    return "back".startsWith(args[1].toLowerCase()) ? List.of("back") : List.of();
+                }
+                if (args.length == 2 && args[0].equalsIgnoreCase("setup")) {
+                    String prefix = args[1].toLowerCase();
+                    List<String> out = new ArrayList<>();
+                    for (String pr : IkarisDiagnostics.PRESET_NAMES) {
+                        if (pr.startsWith(prefix)) out.add(pr);
                     }
                     return out;
                 }
@@ -671,10 +728,16 @@ public final class IkarisQolCommands {
                 Files.move(tmpZip, outZip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
             tmpZip = null;
+            int pruned = IkarisDiagnostics.pruneOldBackups(backupDir, IkarisConfig.autoBackupKeep());
             long kb = Files.size(outZip) / 1024;
-            sendToSender(sender, ChatColor.GREEN + "Backup complete: " + outZip + " (" + count + " files, " + kb + " KB)");
+            if (sender != null) {
+                sendToSender(sender, ChatColor.GREEN + "Backup complete: " + outZip + " (" + count + " files, " + kb + " KB)"
+                        + (pruned > 0 ? " | pruned " + pruned + " old archive(s)" : ""));
+            }
         } catch (Exception e) {
-            sendToSender(sender, ChatColor.RED + "Backup failed: " + e.getMessage());
+            if (sender != null) {
+                sendToSender(sender, ChatColor.RED + "Backup failed: " + e.getMessage());
+            }
         } finally {
             if (tmpZip != null) {
                 try { Files.deleteIfExists(tmpZip); } catch (IOException ignored) {}

@@ -62,11 +62,15 @@ public final class IkarisChunkPacer {
         };
     }
 
-    /** Updates live pacing telemetry from burst state and observed ping jitter. */
+    /** Updates live pacing telemetry from burst state, jitter, MSPT, and optional heap pressure. */
     public static void update(double baseSendRate, boolean burstActive, double avgJitterMs, double avgMspt) {
+        update(baseSendRate, burstActive, avgJitterMs, avgMspt, 0.0D);
+    }
+
+    public static void update(double baseSendRate, boolean burstActive, double avgJitterMs, double avgMspt, double heapUsedPct) {
         double safeBase = baseSendRate > 0.0D ? baseSendRate : 60.0D;
         configuredSendRate = safeBase;
-        int pct = computePacingPercent(burstActive, avgJitterMs, avgMspt);
+        int pct = computePacingPercent(burstActive, avgJitterMs, avgMspt, heapUsedPct);
         pacingPercent = pct;
         pacingActive = pct < 100;
         effectiveSendRate = Math.max(15.0D, safeBase * (pct / 100.0D));
@@ -75,17 +79,23 @@ public final class IkarisChunkPacer {
     public static void updateFromLive(IkarisProfiles.Tier tier, double avgMspt) {
         double base = profileFor(tier).maxChunkSendRate();
         double jitter = IkarisPingMonitor.globalSnapshot(avgMspt).avgJitterMs();
-        update(base, IkarisBurstGuard.isBurstActive(), jitter, avgMspt);
+        double heapPct = com.ikaris.core.concurrent.IkarisMemoryGuard.snapshot().usedPercent();
+        update(base, IkarisBurstGuard.isBurstActive(), jitter, avgMspt, heapPct);
     }
 
     /** Pure deterministic curve: gently lowers burst chunk-send target when uplink/CPU is stressed. */
     public static int computePacingPercent(boolean burstActive, double avgJitterMs, double avgMspt) {
+        return computePacingPercent(burstActive, avgJitterMs, avgMspt, 0.0D);
+    }
+
+    public static int computePacingPercent(boolean burstActive, double avgJitterMs, double avgMspt, double heapUsedPct) {
         int pct = 100;
         if (burstActive) pct = Math.min(pct, 65);
         if (avgJitterMs >= 35.0D) pct = Math.min(pct, 55);
         else if (avgJitterMs >= 20.0D) pct = Math.min(pct, 75);
         if (avgMspt >= 45.0D) pct = Math.min(pct, 60);
         else if (avgMspt >= 38.0D) pct = Math.min(pct, 80);
+        if (avgMspt >= 42.0D && heapUsedPct >= 85.0D) pct = Math.min(pct, 50);
         return Math.max(40, pct);
     }
 

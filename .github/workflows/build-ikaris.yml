@@ -5,6 +5,11 @@ on:
     branches: [ main, master ]
     tags: [ 'v*' ]
   workflow_dispatch:
+    inputs:
+      leaf_ref:
+        description: 'Optional Leaf branch, tag, or commit SHA (default: ver/26.3)'
+        required: false
+        default: 'ver/26.3'
 
 permissions:
   contents: write
@@ -40,9 +45,19 @@ jobs:
           python3 tests/ping_and_hotspots.py
           python3 tests/v7_features.py
 
-      - name: Clone Winds-Studio/Leaf (ver/26.3)
+      - name: Clone Winds-Studio/Leaf (${{ inputs.leaf_ref || 'ver/26.3' }})
+        env:
+          LEAF_REF: ${{ inputs.leaf_ref || 'ver/26.3' }}
         run: |
-          git clone --branch ver/26.3 --depth 1 https://github.com/Winds-Studio/Leaf.git leaf-upstream
+          if [[ "$LEAF_REF" =~ ^[0-9a-f]{7,40}$ ]]; then
+            git init leaf-upstream
+            git -C leaf-upstream remote add origin https://github.com/Winds-Studio/Leaf.git
+            git -C leaf-upstream fetch --depth 1 origin "$LEAF_REF"
+            git -C leaf-upstream checkout --detach FETCH_HEAD
+          else
+            git clone --branch "$LEAF_REF" --depth 1 https://github.com/Winds-Studio/Leaf.git leaf-upstream
+          fi
+          echo "Leaf commit SHA: $(git -C leaf-upstream rev-parse HEAD)"
 
       - name: Apply Leaf Patches
         run: |
@@ -298,7 +313,7 @@ jobs:
 
           API_JAR="$(find leaf-api/build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*sources*' ! -name '*javadoc*' -printf '%s %p\n' 2>/dev/null | sort -nr | head -n1 | cut -d' ' -f2- || true)"
           if [[ -n "$API_JAR" && -f "$API_JAR" ]]; then
-            cp "$API_JAR" ../dist/ikaris-api-1.2.4.jar
+            cp "$API_JAR" ../dist/ikaris-api-1.2.7.jar
           else
             echo "ERROR: No publishable leaf-api JAR was produced." >&2
             find leaf-api/build/libs -maxdepth 1 -type f -printf '%p (%s bytes)\n' || true
@@ -306,7 +321,7 @@ jobs:
           fi
 
           test -s ../dist/ikaris-server.jar
-          test -s ../dist/ikaris-api-1.2.4.jar
+          test -s ../dist/ikaris-api-1.2.7.jar
           echo "Build outputs:"
           ls -lh ../dist/
 
@@ -367,6 +382,7 @@ jobs:
                       ready = True
                       for cmd in [
                           "ikaris about",
+                          "ikaris dashboard",
                           "ikaris dimension",
                           "ikaris doctor",
                           "ikaris host",
@@ -375,7 +391,9 @@ jobs:
                           "ikaris ping",
                           "ikaris phases",
                           "ikaris plugins",
+                          "ikaris setup",
                           "ikaris tune",
+                          "ikaris worlds",
                           "ikaris yaml list",
                           "stop",
                       ]:

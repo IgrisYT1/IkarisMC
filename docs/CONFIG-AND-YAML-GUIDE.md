@@ -1,6 +1,6 @@
 # Configuration & Universal Server YAML Access
 
-`ikaris/ikaris.yml` is the single control plane for IkarisMC (`config-version: 10`). On every load and `/ikaris reload`, it is formatted with banner headings, sections in **A–Z order** (with `experimental-unsafe` always last below its warning banner), and keys sorted **A–Z** inside every section. Upgrading from an older version automatically saves a `.v<old>.bak` backup and migrates renamed keys while preserving custom edits.
+`ikaris/ikaris.yml` is the single control plane for IkarisMC (`config-version: 11`). On every load and `/ikaris reload`, it is formatted with banner headings, sections in **A–Z order** (with `experimental-unsafe` always last below its warning banner), and keys sorted **A–Z** inside every section. Upgrading from an older version automatically saves a `.v<old>.bak` backup and migrates renamed keys while preserving custom edits.
 
 ## Section Order (A–Z)
 

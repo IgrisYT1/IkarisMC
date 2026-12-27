@@ -6,7 +6,10 @@ import com.ikaris.core.network.IkarisDiscordAlerts;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Chunk;
+import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.block.BlockState;
 import org.bukkit.entity.AbstractArrow;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Item;
@@ -25,12 +28,15 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Per-chunk runaway / lag-machine shield.
+ * Per-chunk runaway / lag-machine shield with nearest-player, block-entity, and orphan chunk-loader diagnostics.
  *
  * Watches loaded chunks on a low-overhead rotating scan (every 100 ticks / 5s) for extreme
  * single-chunk pile-ups (arrows/projectiles, primed TNT chains, stacked empty vehicles, or
  * runaway ground item dumps). Only the offending chunk is trimmed down to its safe threshold —
  * normal farms, bases, named items, and ridden vehicles are never touched.
+ *
+ * Also performs a read-only check for loaded chunks holding {@code >= 80} entities with no player
+ * within 128 blocks (e.g. forceload / portal chunk loaders) and surfaces them in /ikaris report.
  */
 public final class IkarisLagShield {
 
@@ -38,6 +44,7 @@ public final class IkarisLagShield {
     private static final long ALERT_COOLDOWN_MS = 30_000L;
     private static final int MAX_RECENT_ALERTS = 5;
     private static final int MAX_SCAN_CHUNKS = 800;
+    private static final int ORPHAN_LOADER_ENTITY_MIN = 80;
 
     public record ChunkKey(UUID worldId, int chunkX, int chunkZ, String kind) {}
 
@@ -48,10 +55,25 @@ public final class IkarisLagShield {
             String kind,
             int peakCount,
             int removed,
-            long timestampMs
+            long timestampMs,
+            String nearestPlayer,
+            String tileSummary
     ) {
+        /** Backwards-compatible 7-arg constructor. */
+        public AlertSnapshot(String world, int chunkX, int chunkZ, String kind, int peakCount, int removed, long timestampMs) {
+            this(world, chunkX, chunkZ, kind, peakCount, removed, timestampMs, "unknown", "");
+        }
+
         public String summary() {
-            return String.format("%s (%d,%d) %s: %d (trimmed %d)", world, chunkX, chunkZ, kind, peakCount, removed);
+            String base = String.format("%s (%d,%d) %s: %d (trimmed %d)", world, chunkX, chunkZ, kind, peakCount, removed);
+            String extra = "";
+            if (nearestPlayer != null && !nearestPlayer.isEmpty() && !"unknown".equals(nearestPlayer)) {
+                extra += " | near: " + nearestPlayer;
+            }
+            if (tileSummary != null && !tileSummary.isEmpty()) {
+                extra += " | tiles: " + tileSummary;
+            }
+            return base + extra;
         }
     }
 
@@ -60,9 +82,10 @@ public final class IkarisLagShield {
             long totalAlerts,
             long totalTrimmed,
             String lastAlert,
+            String orphanChunkLoader,
             List<AlertSnapshot> recentAlerts
     ) {
-        public static final ShieldSnapshot EMPTY = new ShieldSnapshot(true, 0L, 0L, "None", List.of());
+        public static final ShieldSnapshot EMPTY = new ShieldSnapshot(true, 0L, 0L, "None", "None", List.of());
     }
 
     /** Pure threshold decision record used at runtime and by deterministic unit tests. */
@@ -80,6 +103,7 @@ public final class IkarisLagShield {
     private static final AtomicLong TOTAL_ALERTS = new AtomicLong();
     private static final AtomicLong TOTAL_TRIMMED = new AtomicLong();
     private static volatile String lastAlertSummary = "None";
+    private static volatile String lastOrphanLoader = "None";
     private static volatile int tickCounter = 0;
     private static volatile long scanRound = 0L;
 
@@ -110,6 +134,7 @@ public final class IkarisLagShield {
                 TOTAL_ALERTS.get(),
                 TOTAL_TRIMMED.get(),
                 lastAlertSummary,
+                lastOrphanLoader,
                 List.copyOf(RECENT_ALERTS)
         );
     }
@@ -120,6 +145,7 @@ public final class IkarisLagShield {
         TOTAL_ALERTS.set(0L);
         TOTAL_TRIMMED.set(0L);
         lastAlertSummary = "None";
+        lastOrphanLoader = "None";
         tickCounter = 0;
         scanRound = 0L;
     }
@@ -141,22 +167,92 @@ public final class IkarisLagShield {
         }
 
         scanRound++;
+        String topOrphan = "None";
+        int topOrphanCount = 0;
         for (World world : Bukkit.getWorlds()) {
             Chunk[] loaded = world.getLoadedChunks();
             if (loaded.length == 0) continue;
+            List<Player> players = world.getPlayers();
             int stride = Math.max(1, (loaded.length + MAX_SCAN_CHUNKS - 1) / MAX_SCAN_CHUNKS);
             for (int i = (int) (scanRound % stride); i < loaded.length; i += stride) {
                 Chunk chunk = loaded[i];
                 if (!chunk.isEntitiesLoaded()) continue;
-                inspectChunk(world, chunk, maxArrows, maxItems, maxTnt, maxVehicles, now);
+                Entity[] entities = chunk.getEntities();
+                // Read-only orphan chunk-loader detection (no player within 128 blocks, heavy entity count).
+                if (entities.length >= ORPHAN_LOADER_ENTITY_MIN && entities.length > topOrphanCount
+                        && !hasPlayerNear(players, chunk.getX(), chunk.getZ(), 128.0D)) {
+                    topOrphanCount = entities.length;
+                    topOrphan = String.format("%s (%d,%d): %d entities (no player nearby)",
+                            world.getName(), chunk.getX(), chunk.getZ(), entities.length);
+                }
+                inspectChunk(world, chunk, entities, players, maxArrows, maxItems, maxTnt, maxVehicles, now);
             }
         }
+        lastOrphanLoader = topOrphan;
+    }
+
+    private static boolean hasPlayerNear(List<Player> players, int chunkX, int chunkZ, double radiusBlocks) {
+        double cx = (chunkX << 4) + 8.0D;
+        double cz = (chunkZ << 4) + 8.0D;
+        double rSq = radiusBlocks * radiusBlocks;
+        for (Player p : players) {
+            if (p == null || !p.isOnline()) continue;
+            double dx = p.getX() - cx;
+            double dz = p.getZ() - cz;
+            if ((dx * dx + dz * dz) <= rSq) return true;
+        }
+        return false;
+    }
+
+    private static String nearestPlayerSummary(List<Player> players, int chunkX, int chunkZ) {
+        double cx = (chunkX << 4) + 8.0D;
+        double cz = (chunkZ << 4) + 8.0D;
+        Player best = null;
+        double bestSq = 64.0D * 64.0D;
+        for (Player p : players) {
+            if (p == null || !p.isOnline()) continue;
+            Location l = p.getLocation();
+            if (l == null) continue;
+            double dx = p.getX() - cx;
+            double dz = p.getZ() - cz;
+            double dSq = dx * dx + dz * dz;
+            if (dSq <= bestSq) {
+                bestSq = dSq;
+                best = p;
+            }
+        }
+        return best == null ? "none (<64m)" : String.format("%s (%.0fm)", best.getName(), Math.sqrt(bestSq));
+    }
+
+    private static String summarizeBlockEntities(Chunk chunk) {
+        int hoppers = 0, dispensers = 0, chests = 0, furnaces = 0;
+        try {
+            BlockState[] tiles = chunk.getTileEntities(false);
+            if (tiles == null || tiles.length == 0) return "";
+            for (BlockState bs : tiles) {
+                if (bs == null) continue;
+                Material m = bs.getType();
+                if (m == null) continue;
+                String name = m.name();
+                if ("HOPPER".equals(name)) hoppers++;
+                else if ("DISPENSER".equals(name) || "DROPPER".equals(name)) dispensers++;
+                else if (name.endsWith("CHEST") || "BARREL".equals(name)) chests++;
+                else if (name.contains("FURNACE") || "SMOKER".equals(name)) furnaces++;
+            }
+        } catch (Throwable ignored) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        if (hoppers > 0) sb.append("hoppers=").append(hoppers).append(' ');
+        if (dispensers > 0) sb.append("disp=").append(dispensers).append(' ');
+        if (chests > 0) sb.append("chests=").append(chests).append(' ');
+        if (furnaces > 0) sb.append("furn=").append(furnaces);
+        return sb.toString().trim();
     }
 
     private static void inspectChunk(
-            World world, Chunk chunk,
+            World world, Chunk chunk, Entity[] entities, List<Player> players,
             int maxArrows, int maxItems, int maxTnt, int maxVehicles, long now) {
-        Entity[] entities = chunk.getEntities();
         int minLimit = Integer.MAX_VALUE;
         if (maxArrows > 0) minLimit = Math.min(minLimit, maxArrows);
         if (maxItems > 0) minLimit = Math.min(minLimit, maxItems);
@@ -195,14 +291,17 @@ public final class IkarisLagShield {
         );
         if (!plan.hasExcess()) return;
 
-        mitigateCategory(world, chunk, "TNT", tnts, plan.tntToRemove(), now);
-        mitigateCategory(world, chunk, "Arrows", arrows, plan.arrowsToRemove(), now);
-        mitigateCategory(world, chunk, "Vehicles", vehicles, plan.vehiclesToRemove(), now);
-        mitigateCategory(world, chunk, "Items", items, plan.itemsToRemove(), now);
+        String nearest = nearestPlayerSummary(players, chunk.getX(), chunk.getZ());
+        String tiles = summarizeBlockEntities(chunk);
+        mitigateCategory(world, chunk, "TNT", tnts, plan.tntToRemove(), nearest, tiles, now);
+        mitigateCategory(world, chunk, "Arrows", arrows, plan.arrowsToRemove(), nearest, tiles, now);
+        mitigateCategory(world, chunk, "Vehicles", vehicles, plan.vehiclesToRemove(), nearest, tiles, now);
+        mitigateCategory(world, chunk, "Items", items, plan.itemsToRemove(), nearest, tiles, now);
     }
 
     private static void mitigateCategory(
-            World world, Chunk chunk, String kind, List<Entity> list, int excess, long now) {
+            World world, Chunk chunk, String kind, List<Entity> list, int excess,
+            String nearest, String tiles, long now) {
         if (excess <= 0) return;
         int removed = 0;
         for (int i = list.size() - 1; i >= 0 && removed < excess; i--) {
@@ -221,15 +320,16 @@ public final class IkarisLagShield {
         COOLDOWN_MS.put(key, now);
 
         AlertSnapshot alert = new AlertSnapshot(
-                world.getName(), chunk.getX(), chunk.getZ(), kind, list.size(), removed, now);
+                world.getName(), chunk.getX(), chunk.getZ(), kind, list.size(), removed, now, nearest, tiles);
         recordAlert(alert);
 
         String msg = "Lag Shield contained runaway " + alert.summary();
         LOGGER.warn(msg);
         IkarisAuditLogger.logCategoryAndGeneral("tps_drop.log", "LAG_SHIELD", msg);
         IkarisDiscordAlerts.send("lag_shield", "IkarisMC Lag-Machine Shield",
-                String.format("Chunk `%s (%d, %d)` hit **%d %s** — trimmed **%d** excess entities without affecting nearby farms.",
-                        world.getName(), chunk.getX(), chunk.getZ(), list.size(), kind, removed),
+                String.format("Chunk `%s (%d, %d)` hit **%d %s** — trimmed **%d** excess entities.\nNearest player: `%s`%s",
+                        world.getName(), chunk.getX(), chunk.getZ(), list.size(), kind, removed, nearest,
+                        tiles.isEmpty() ? "" : ("\nBlock entities: `" + tiles + "`")),
                 0xE74C3C);
         for (Player p : Bukkit.getOnlinePlayers()) {
             if (p != null && p.isOnline() && (p.isOp() || p.hasPermission("ikaris.admin"))) {

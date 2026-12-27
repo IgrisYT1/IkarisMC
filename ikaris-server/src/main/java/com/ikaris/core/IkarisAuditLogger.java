@@ -73,10 +73,26 @@ public final class IkarisAuditLogger implements Listener {
     private static final Map<Path, BoundedLogQueue> BUFFERS = new ConcurrentHashMap<>();
     private static final AtomicBoolean FLUSHER_STARTED = new AtomicBoolean(false);
     private static final int MAX_BUFFERED_LINES = 20_000;
+    private static final int MAX_RECENT_LINES = 120;
+    private static final java.util.concurrent.ConcurrentLinkedDeque<String> RECENT_LINES = new java.util.concurrent.ConcurrentLinkedDeque<>();
+    private static final java.util.concurrent.atomic.AtomicInteger RECENT_SIZE = new java.util.concurrent.atomic.AtomicInteger();
     private static volatile boolean shuttingDown = false;
     private static volatile long lastFlushWarnMs = 0L;
 
     private IkarisAuditLogger() {}
+
+    /** Returns up to the latest 120 formatted audit/event lines (zero disk I/O). */
+    public static java.util.List<String> recentLines() {
+        return java.util.List.copyOf(RECENT_LINES);
+    }
+
+    private static void recordRecent(String line) {
+        if (line == null || line.isBlank()) return;
+        RECENT_LINES.addLast(line.trim());
+        if (RECENT_SIZE.incrementAndGet() > MAX_RECENT_LINES) {
+            if (RECENT_LINES.pollFirst() != null) RECENT_SIZE.decrementAndGet();
+        }
+    }
 
     public static void initLogFiles() {
         shuttingDown = false;
@@ -214,6 +230,7 @@ public final class IkarisAuditLogger implements Listener {
     public static void logGeneral(String msg) {
         if (!IkarisConfig.auditEnabled() || msg == null) return;
         String line = "[" + LocalDateTime.now().format(TS_FMT) + "] " + msg + System.lineSeparator();
+        recordRecent(line);
         appendLine(Path.of("logs", "general.log"), line);
     }
 
@@ -222,6 +239,7 @@ public final class IkarisAuditLogger implements Listener {
         String ts = "[" + LocalDateTime.now().format(TS_FMT) + "] ";
         String line = ts + msg + System.lineSeparator();
         String generalLine = ts + "[" + tag + "] " + msg + System.lineSeparator();
+        recordRecent(generalLine);
         appendLine(Path.of("logs", fileName), line);
         appendLine(Path.of("logs", "general.log"), generalLine);
     }

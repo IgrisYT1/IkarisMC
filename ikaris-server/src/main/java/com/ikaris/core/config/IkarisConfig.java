@@ -59,9 +59,14 @@ public final class IkarisConfig {
     private static volatile boolean disableExplosionBlockDamage = false;
     private static volatile boolean disableGhastGrief = false;
     private static volatile boolean disablePhantoms = false;
+    private static volatile List<String> vanillaPlusDisabledWorlds = List.of();
     private static volatile boolean doubleDoorSync = true;
+    private static volatile boolean enderChestCommand = false;
     private static volatile boolean enderPearlDamage = true;
+    private static volatile boolean fastLeafDecay = false;
     private static volatile boolean fastVillagerRestock = false;
+    private static volatile boolean graveCompass = false;
+    private static volatile int graveExpireMinutes = 0;
     private static volatile boolean invisibleItemFrames = false;
     private static volatile boolean leashVillagers = false;
     private static volatile boolean lockItemFrames = false;
@@ -72,6 +77,8 @@ public final class IkarisConfig {
     private static volatile boolean sitOnStairs = false;
     private static volatile int sleepPercentage = 50;
     private static volatile boolean tabPingIndicator = true;
+    private static volatile boolean treeTimber = false;
+    private static volatile boolean xpBottling = false;
 
     // Lag Guard (A-Z)
     private static volatile boolean lagGuardEnabled = true;
@@ -91,6 +98,8 @@ public final class IkarisConfig {
     private static volatile boolean auditChatLog = true;
     private static volatile boolean auditCommandLog = true;
     private static volatile boolean auditPlayerLogs = true;
+    private static volatile int autoBackupHours = 0;
+    private static volatile int autoBackupKeep = 5;
     private static volatile int logRetentionDays = 14;
 
     // Network (A-Z)
@@ -215,9 +224,14 @@ public final class IkarisConfig {
         cfg.addDefault("gameplay.disable-explosion-block-damage", false);
         cfg.addDefault("gameplay.disable-ghast-grief", false);
         cfg.addDefault("gameplay.disable-phantoms", false);
+        cfg.addDefault("gameplay.disabled-worlds", List.of());
         cfg.addDefault("gameplay.double-door-sync", true);
+        cfg.addDefault("gameplay.ender-chest-command", false);
         cfg.addDefault("gameplay.ender-pearl-damage", true);
+        cfg.addDefault("gameplay.fast-leaf-decay", false);
         cfg.addDefault("gameplay.fast-villager-restock", false);
+        cfg.addDefault("gameplay.grave-compass", false);
+        cfg.addDefault("gameplay.grave-expire-minutes", 0);
         cfg.addDefault("gameplay.invisible-item-frames", false);
         cfg.addDefault("gameplay.leash-villagers", false);
         cfg.addDefault("gameplay.lock-item-frames", false);
@@ -227,6 +241,8 @@ public final class IkarisConfig {
         cfg.addDefault("gameplay.silk-touch-spawners", false);
         cfg.addDefault("gameplay.sit-on-stairs", false);
         cfg.addDefault("gameplay.sleep-percentage", 50);
+        cfg.addDefault("gameplay.tree-timber", false);
+        cfg.addDefault("gameplay.xp-bottling", false);
 
         // 2. Lag Guard (A-Z)
         cfg.addDefault("lag-guard.enabled", true);
@@ -243,6 +259,8 @@ public final class IkarisConfig {
 
         // 3. Logging (A-Z)
         cfg.addDefault("logging.audit-enabled", true);
+        cfg.addDefault("logging.auto-backup-hours", 0);
+        cfg.addDefault("logging.auto-backup-keep", 5);
         cfg.addDefault("logging.chat-log", true);
         cfg.addDefault("logging.command-log", true);
         cfg.addDefault("logging.player-logs", true);
@@ -364,9 +382,23 @@ public final class IkarisConfig {
         disableExplosionBlockDamage = cfg.getBoolean("gameplay.disable-explosion-block-damage", false);
         disableGhastGrief = cfg.getBoolean("gameplay.disable-ghast-grief", false);
         disablePhantoms = cfg.getBoolean("gameplay.disable-phantoms", false);
+        Object rawDisWorlds = cfg.get("gameplay.disabled-worlds");
+        if (rawDisWorlds instanceof List<?> wl) {
+            List<String> cleanWorlds = new ArrayList<>();
+            for (Object item : wl) {
+                if (item != null && !String.valueOf(item).isBlank()) cleanWorlds.add(String.valueOf(item).trim());
+            }
+            vanillaPlusDisabledWorlds = List.copyOf(cleanWorlds);
+        } else {
+            vanillaPlusDisabledWorlds = List.of();
+        }
         doubleDoorSync = cfg.getBoolean("gameplay.double-door-sync", true);
+        enderChestCommand = cfg.getBoolean("gameplay.ender-chest-command", false);
         enderPearlDamage = cfg.getBoolean("gameplay.ender-pearl-damage", true);
+        fastLeafDecay = cfg.getBoolean("gameplay.fast-leaf-decay", false);
         fastVillagerRestock = cfg.getBoolean("gameplay.fast-villager-restock", false);
+        graveCompass = cfg.getBoolean("gameplay.grave-compass", false);
+        graveExpireMinutes = Math.max(0, cfg.getInt("gameplay.grave-expire-minutes", 0));
         invisibleItemFrames = cfg.getBoolean("gameplay.invisible-item-frames", false);
         leashVillagers = cfg.getBoolean("gameplay.leash-villagers", false);
         lockItemFrames = cfg.getBoolean("gameplay.lock-item-frames", false);
@@ -376,6 +408,8 @@ public final class IkarisConfig {
         silkTouchSpawners = cfg.getBoolean("gameplay.silk-touch-spawners", false);
         sitOnStairs = cfg.getBoolean("gameplay.sit-on-stairs", false);
         sleepPercentage = Math.max(0, Math.min(100, cfg.getInt("gameplay.sleep-percentage", 50)));
+        treeTimber = cfg.getBoolean("gameplay.tree-timber", false);
+        xpBottling = cfg.getBoolean("gameplay.xp-bottling", false);
         tabPingIndicator = cfg.getBoolean("display.tab-ping-indicator", true);
 
         // Load Lag Guard
@@ -386,13 +420,15 @@ public final class IkarisConfig {
         lagGuardMsptThreshold = Math.max(25.0, cfg.getDouble("lag-guard.mspt-threshold", 45.0));
         lagGuardRedstoneThrottle = cfg.getBoolean("lag-guard.redstone-throttle", false);
         runawayShieldEnabled = cfg.getBoolean("lag-guard.runaway-shield-enabled", true);
-        runawayShieldMaxArrows = Math.max(16, cfg.getInt("lag-guard.runaway-shield-max-arrows", 120));
-        runawayShieldMaxItems = Math.max(32, cfg.getInt("lag-guard.runaway-shield-max-items", 250));
-        runawayShieldMaxTnt = Math.max(8, cfg.getInt("lag-guard.runaway-shield-max-tnt", 32));
-        runawayShieldMaxVehicles = Math.max(8, cfg.getInt("lag-guard.runaway-shield-max-vehicles", 48));
+        runawayShieldMaxArrows = Math.max(0, cfg.getInt("lag-guard.runaway-shield-max-arrows", 120));
+        runawayShieldMaxItems = Math.max(0, cfg.getInt("lag-guard.runaway-shield-max-items", 250));
+        runawayShieldMaxTnt = Math.max(0, cfg.getInt("lag-guard.runaway-shield-max-tnt", 32));
+        runawayShieldMaxVehicles = Math.max(0, cfg.getInt("lag-guard.runaway-shield-max-vehicles", 48));
 
         // Load Logging
         auditEnabled = cfg.getBoolean("logging.audit-enabled", true);
+        autoBackupHours = Math.max(0, Math.min(168, cfg.getInt("logging.auto-backup-hours", 0)));
+        autoBackupKeep = Math.max(0, Math.min(50, cfg.getInt("logging.auto-backup-keep", 5)));
         auditChatLog = cfg.getBoolean("logging.chat-log", true);
         auditCommandLog = cfg.getBoolean("logging.command-log", true);
         auditPlayerLogs = cfg.getBoolean("logging.player-logs", true);
@@ -602,9 +638,14 @@ public final class IkarisConfig {
         cfg.setComments("gameplay.disable-explosion-block-damage", List.of("Prevents all explosions from breaking blocks."));
         cfg.setComments("gameplay.disable-ghast-grief", List.of("Prevents ghast fireballs from breaking blocks."));
         cfg.setComments("gameplay.disable-phantoms", List.of("Disables natural phantom spawning."));
+        cfg.setComments("gameplay.disabled-worlds", List.of("List of world names where Vanilla+ QoL features are disabled (e.g. [\"world_pvp\"])."));
         cfg.setComments("gameplay.double-door-sync", List.of("Opening/closing one wooden door automatically toggles its paired door."));
+        cfg.setComments("gameplay.ender-chest-command", List.of("Opt-in: enables /ikaris ec shortcut (lives under /ikaris so zero EssentialsX conflict)."));
         cfg.setComments("gameplay.ender-pearl-damage", List.of("Set to false to disable damage from ender pearls."));
+        cfg.setComments("gameplay.fast-leaf-decay", List.of("Decays detached non-persistent leaves (distance >= 6) shortly after breaking a log."));
         cfg.setComments("gameplay.fast-villager-restock", List.of("Resets villager trade uses immediately when interacted with."));
+        cfg.setComments("gameplay.grave-compass", List.of("Gives a compass pointing to your latest death grave on respawn (requires death-graves: true)."));
+        cfg.setComments("gameplay.grave-expire-minutes", List.of("Minutes after death before another player may access a grave (0 = never expires)."));
         cfg.setComments("gameplay.invisible-item-frames", List.of("Shift + Right-Click an item frame with Shears to toggle invisibility."));
         cfg.setComments("gameplay.leash-villagers", List.of("Right-Click a villager with a Lead to leash and move them easily."));
         cfg.setComments("gameplay.lock-item-frames", List.of("Shift + Right-Click an item frame with a Stick to lock/unlock rotation and popping."));
@@ -612,8 +653,10 @@ public final class IkarisConfig {
         cfg.setComments("gameplay.remove-anvil-repair-cap", List.of("Removes the vanilla 39-level 'Too Expensive!' anvil limit."));
         cfg.setComments("gameplay.right-click-harvest", List.of("Right-Click mature crops with an empty hand or hoe to harvest and auto-replant."));
         cfg.setComments("gameplay.silk-touch-spawners", List.of("Allows mining mob spawners with Silk Touch."));
-        cfg.setComments("gameplay.sit-on-stairs", List.of("Right-Click right-side-up stairs or bottom slabs with an empty hand to sit."));
+        cfg.setComments("gameplay.sit-on-stairs", List.of("Right-Click right-side-up stairs or bottom slabs with an empty hand to sit (also enables /ikaris sit)."));
         cfg.setComments("gameplay.sleep-percentage", List.of("Percent of Overworld players sleeping required to skip night (0 = vanilla, 50 = half)."));
+        cfg.setComments("gameplay.tree-timber", List.of("Sneak + break a natural log with an axe to fell up to 64 connected logs (claim-safe BlockBreakEvent check per log)."));
+        cfg.setComments("gameplay.xp-bottling", List.of("Sneak + Right-Click an Enchanting Table with a Glass Bottle to store 11 XP."));
 
         cfg.setComments("lag-guard", List.of("",
                 "==========================================================",
@@ -627,10 +670,10 @@ public final class IkarisConfig {
         cfg.setComments("lag-guard.mspt-threshold", List.of("MSPT threshold before Lag Guard protections activate."));
         cfg.setComments("lag-guard.redstone-throttle", List.of("Opt-in: cooldowns rapid redstone clocks during MSPT spikes (false by default for zero farm nerfs)."));
         cfg.setComments("lag-guard.runaway-shield-enabled", List.of("Detects extreme single-chunk pile-ups (arrows/TNT/minecarts/items) and trims only that chunk."));
-        cfg.setComments("lag-guard.runaway-shield-max-arrows", List.of("Max arrows/projectiles allowed in a single chunk before excess is trimmed."));
-        cfg.setComments("lag-guard.runaway-shield-max-items", List.of("Max unnamed dropped item stacks allowed in a single chunk before excess is trimmed."));
-        cfg.setComments("lag-guard.runaway-shield-max-tnt", List.of("Max primed TNT entities allowed in a single chunk before excess is trimmed."));
-        cfg.setComments("lag-guard.runaway-shield-max-vehicles", List.of("Max empty, unnamed minecarts/boats allowed in a single chunk before excess is trimmed."));
+        cfg.setComments("lag-guard.runaway-shield-max-arrows", List.of("Max arrows/projectiles allowed in a single chunk before excess is trimmed (0 disables)."));
+        cfg.setComments("lag-guard.runaway-shield-max-items", List.of("Max unnamed dropped item stacks allowed in a single chunk before excess is trimmed (0 disables)."));
+        cfg.setComments("lag-guard.runaway-shield-max-tnt", List.of("Max primed TNT entities allowed in a single chunk before excess is trimmed (0 disables)."));
+        cfg.setComments("lag-guard.runaway-shield-max-vehicles", List.of("Max empty, unnamed minecarts/boats allowed in a single chunk before excess is trimmed (0 disables)."));
 
         cfg.setComments("logging", List.of("",
                 "==========================================================",
@@ -638,6 +681,8 @@ public final class IkarisConfig {
                 "  Chat, command, death, kick and per-player logs with automatic cleanup.",
                 "=========================================================="));
         cfg.setComments("logging.audit-enabled", List.of("Master toggle for Ikaris logs (general, players, deaths, kicks, world_save, crash, tps_drop)."));
+        cfg.setComments("logging.auto-backup-hours", List.of("Optional scheduled config/player backup interval in hours (0 = off, max 168)."));
+        cfg.setComments("logging.auto-backup-keep", List.of("Number of newest backup archives to keep in backups/ (0 = keep all)."));
         cfg.setComments("logging.chat-log", List.of("Logs player chat to logs/chat.log."));
         cfg.setComments("logging.command-log", List.of("Logs player & console commands to logs/commands.log."));
         cfg.setComments("logging.player-logs", List.of("Writes per-player logs in logs/players/<Player>.log and players/players-names.txt."));
@@ -784,8 +829,12 @@ public final class IkarisConfig {
     public static boolean disableGhastGrief() { return disableGhastGrief; }
     public static boolean disablePhantoms() { return disablePhantoms; }
     public static boolean doubleDoorSync() { return doubleDoorSync; }
+    public static boolean enderChestCommand() { return enderChestCommand; }
     public static boolean enderPearlDamage() { return enderPearlDamage; }
+    public static boolean fastLeafDecay() { return fastLeafDecay; }
     public static boolean fastVillagerRestock() { return fastVillagerRestock; }
+    public static boolean graveCompass() { return graveCompass; }
+    public static int graveExpireMinutes() { return graveExpireMinutes; }
     public static boolean invisibleItemFrames() { return invisibleItemFrames; }
     public static boolean leashVillagers() { return leashVillagers; }
     public static boolean lockItemFrames() { return lockItemFrames; }
@@ -796,6 +845,9 @@ public final class IkarisConfig {
     public static boolean sitOnStairs() { return sitOnStairs; }
     public static int sleepPercentage() { return sleepPercentage; }
     public static boolean tabPingIndicator() { return tabPingIndicator; }
+    public static boolean treeTimber() { return treeTimber; }
+    public static List<String> vanillaPlusDisabledWorlds() { return vanillaPlusDisabledWorlds; }
+    public static boolean xpBottling() { return xpBottling; }
 
     // Lag Guard Getters (A-Z)
     public static boolean lagGuardEnabled() { return lagGuardEnabled; }
@@ -815,7 +867,28 @@ public final class IkarisConfig {
     public static boolean auditCommandLog() { return auditCommandLog; }
     public static boolean auditEnabled() { return auditEnabled; }
     public static boolean auditPlayerLogs() { return auditPlayerLogs; }
+    public static int autoBackupHours() { return autoBackupHours; }
+    public static int autoBackupKeep() { return autoBackupKeep; }
     public static int logRetentionDays() { return logRetentionDays; }
+
+    /** Atomically updates multiple keys in ikaris/ikaris.yml and reloads cached values. */
+    public static synchronized void applyValues(Map<String, Object> updates) {
+        if (updates == null || updates.isEmpty()) return;
+        Path target = Path.of("ikaris", "ikaris.yml");
+        YamlConfiguration cfg = Files.exists(target) ? YamlConfiguration.loadConfiguration(target.toFile()) : lastLoadedConfig;
+        for (Map.Entry<String, Object> e : updates.entrySet()) {
+            if (e.getKey() != null && !e.getKey().isBlank()) cfg.set(e.getKey(), e.getValue());
+        }
+        saveYamlAtomically(cfg, target);
+        load();
+    }
+
+    /** Reads raw ikaris/ikaris.yml text for redacted diagnostic export (empty if missing). */
+    public static String readRawYamlText() {
+        Path target = Path.of("ikaris", "ikaris.yml");
+        if (!Files.exists(target)) return "";
+        try { return Files.readString(target, StandardCharsets.UTF_8); } catch (IOException ignored) { return ""; }
+    }
 
     // Network Getters (A-Z)
     public static boolean autoUpnp() { return autoUpnp; }
