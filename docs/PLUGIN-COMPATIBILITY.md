@@ -1,4 +1,4 @@
-# Plugin Compatibility Matrix — IkarisMC 1.2.3
+# Plugin Compatibility Matrix — IkarisMC 1.2.4
 
 IkarisMC is the main non-Folia plugin server built on **Leaf `ver/26.3` (Java 25, Paperweight)**. It preserves the full Paper/Leaf plugin API, main-thread world ticking, packet ordering, and vanilla farm mechanics.
 
@@ -18,6 +18,13 @@ IkarisMC is the main non-Folia plugin server built on **Leaf `ver/26.3` (Java 25
 | **Spark** | Full | Built-in read-only reflection bridge in `IkarisPluginProfiler` detects Spark (`me.lucko.spark.api.SparkProvider`) without hard dependencies or conflict. | Contract-verified (needs live plugin test) |
 | **ProtocolLib** | Full | `optimize-non-flush-packet-sending: false` guarantees normal Netty flush ordering and packet listeners. | Contract-verified (needs live plugin test) |
 | **CoreProtect** | Full | Block/inventory/entity logging events remain untouched; `IkarisLagGuard` hopper/redstone throttles default to `false`. | Contract-verified (needs live plugin test) |
+
+## Built-In Feature Compatibility Guarantees
+- **`IkarisVanillaPlus` (`gameplay.*`):** right-click harvest, sit on stairs/slabs, item-frame lock (`STICK`), villager leash (`LEAD`), and grave protection all run at `EventPriority.HIGH` (`ignoreCancelled = true`) so WorldGuard, GriefPrevention, Towny, and CoreProtect stay fully respected. Right-click harvest deducts 1 seed/crop so there is no duplication.
+- **`IkarisArmorStandPoses`:** skips marker hologram stands (`isMarker()`) so DecentHolograms, HolographicDisplays, and FancyHolograms are untouched.
+- **`IkarisDimensionManager`:** live Nether/End toggles run cleanly on `PlayerPortalEvent`, `EntityPortalEvent`, and cross-dimension `PlayerTeleportEvent` while allowing players already inside to exit freely.
+- **`IkarisLagShield`:** only trims excess entities *above* high single-chunk thresholds; never deletes named items, ridden vehicles, or normal farm setups.
+- **Vanilla item merge radius:** profiles keep `merge-radius.item: 0.5` and leave `merge-radius.exp` at vanilla `-1` so farms and item drops behave identically to Paper/Vanilla.
 
 ## Safety Checklist When Testing Plugins Live
 1. Keep all `experimental-unsafe.*` keys `false` in `ikaris/ikaris.yml`.

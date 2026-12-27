@@ -7,7 +7,7 @@ IkarisMC includes read-only ping and jitter telemetry (`IkarisPingMonitor` and `
 - **Can reduce (server-induced latency):** MSPT spikes, GC pauses, tick jitter, synchronous disk stalls (`sync-chunk-writes=true`), and outbound chunk flooding that saturates your host upload link.
 - **Cannot reduce (physics & routing):** speed-of-light travel distance between the player and the server, ISP peering detours, player Wi-Fi loss, or relay hops.
 
-A smooth server running at `10 ms` MSPT only adds roughly `~5 ms` average server-side delay (`mspt × 0.5`). Any ping above that is network latency.
+A smooth server running at `10 ms` real CPU MSPT (`Bukkit.getTickTimes()`) only adds roughly `~5 ms` average server-side delay (`mspt × 0.5`). Any ping above that is network latency. IkarisMC also wraps `PlayerChunkSender#onChunkBatchReceivedByClient` via `IkarisChunkPacer` to gently scale down chunk batch size during bursts, jitter spikes, or high MSPT — keeping uploads responsive without reordering Netty packets.
 
 ## 1. Pick the Closest Server Region
 
@@ -44,6 +44,7 @@ Expected output: `net.ipv4.tcp_congestion_control = bbr`.
 
 - Prefer **Ethernet** over Wi-Fi on the host machine and avoid USB mobile tethering when possible.
 - Close background downloads/uploads on a self-hosted connection.
+- Optionally enable `alerts.discord-webhook-high-ping-alerts: true` (threshold `alerts.discord-webhook-high-ping-ms: 150`) or check the **Live Web Dashboard** player ping table (`network.metrics-enabled: true`).
 - Use `/ikaris ping` to inspect:
   - **All players jump together + MSPT >= 40 ms or GC spike:** fix server lag first (`/ikaris perf`, `/ikaris hotspots`, `/ikaris phases`).
   - **Server MSPT < 25 ms + wide min/max gap (`max - min >= 80 ms`):** specific player routing/Wi-Fi issue.
@@ -56,5 +57,6 @@ Expected output: `net.ipv4.tcp_congestion_control = bbr`.
 |---|---|
 | `/ikaris ping` | Server-wide min/avg/p95/max ping, average jitter, server-induced ms, and diagnosis |
 | `/ikaris ping <player>` | Per-player current, smoothed avg, min, max, jitter, and sample count |
+| `/ikaris tune network` | Copy-paste `server.properties`, Paper anti-bufferbloat chunk limits, and Linux TCP BBR commands |
 | `/ikaris hotspots` | Only shows real lag hotspots (healthy servers report none; use `/ikaris hotspots all` to browse busy non-lagging chunks) |
 | `/ikaris doctor` | Read-only check of compression threshold, `sync-chunk-writes`, distances, and routing hints |

@@ -27,10 +27,22 @@ git apply --check ../patches/0001-ikaris-hooks.patch
 | `0002-craftserver-init-and-brand.patch` | `CraftServer` | Server name and `onCraftServerInit` hook. |
 | `0003-dedicatedserver-integrity.patch` | `DedicatedServer` | Attribution integrity check at boot. |
 | `0004-minecraftserver-hooks-and-brand.patch` | `MinecraftServer` | Started, shutdown and per-tick hooks, plus the mod name. |
-| `0005-serverlevel-chunk-timings.patch` | `ServerLevel#tickChunk` | Optional per-chunk random-tick timing for `/ikaris hotspots`. |
+| `0005-serverlevel-chunk-timings.patch` | `ServerLevel#tickChunk` | Optional per-chunk random-tick timing for `/ikaris hotspots` and feeds `IkarisNmsHooks.onWorldPhaseNanos` (`RANDOM_TICKS`). |
 
 Patches 0002-0005 target files that only exist in the generated Paperweight tree, so they can only be checked
 with `git apply --check` inside a prepared `leaf-upstream` checkout (the build script and workflow do this and stop on failure).
+
+## Build-Time NMS Injections (CI & `setup-ikaris.ps1`)
+
+Both `.github/workflows/build-ikaris.yml` and `setup-ikaris.ps1` also apply small, guarded wrapper injections on the checked-out `ver/26.3` tree:
+
+| Target | Purpose |
+|---|---|
+| `ServerLevel#tickNonPassenger` (`tickNonPassenger0`) | Feeds `IkarisNmsHooks.onEntityTypeTickNanos(...)` when entity timing sampling is active. |
+| `PlayerChunkSender#onChunkBatchReceivedByClient` (`onChunkBatchReceivedByClient0`) | Feeds live `IkarisChunkPacer.paceBatchSize(...)` for anti-bufferbloat chunk batch pacing. |
+| `net.minecraft.SystemReport` | Adds `IkarisMC` diagnostic details (`IkarisIdentity::crashReportDetails`) to crash reports. |
+| `DedicatedServerProperties` | Sets the default branded MOTD (`IkarisIdentity.DEFAULT_MOTD`) for brand-new servers. |
+| `MinecraftServer#getServerModName()` | Centralizes F3 brand attribution via `IkarisIdentity.f3Brand()`. |
 
 ## Chunk timing (`0005`)
 

@@ -10,6 +10,7 @@ If you discover a security vulnerability in **IkarisMC** (such as command-whitel
 
 ## Server Admin Safety Checklist
 
-- **Never commit** your `ikaris/ikaris.yml` if it contains live Discord webhook URLs (`alerts.*-discord-webhook-url`).
+- **Never commit** your `ikaris/ikaris.yml` if it contains live Discord webhook URLs (`alerts.*-discord-webhook-url`) or a live `network.metrics-token`.
 - **Never share** `players/ip-history.json`, `players/player-ips.json`, or raw `logs/` publicly—they contain player IP addresses.
+- **Protect the Live Web Dashboard:** keep `network.metrics-bind: "127.0.0.1"` unless you need remote access, and **always** set a strong random `network.metrics-token` before exposing it (it serves plain HTTP and can toggle Nether/End via `POST /api/dimension`). Prefer an SSH tunnel or HTTPS reverse proxy.
 - Keep `security.cmd-whitelist-enabled: true` and `security.restrict-seed-command: true` enabled on public SMPs.

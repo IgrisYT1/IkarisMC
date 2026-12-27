@@ -2,9 +2,9 @@
 
 Newest first. Builds are source overlays: a full Paperweight/Leaf build and plugin regression test is still required before production use.
 
-## 1.2.3
+## 1.2.4
 
-- **Version bump:** promoted the full v4–v8 upgrade suite (signature smooth-TPS engines, `IkarisNmsHooks` Leaf tick-loop wiring, anti-bufferbloat chunk pacing, opt-in plugin-lag attribution, schema migrator `config-version: 8`, `/ikaris host` local-host multiplayer with LAN broadcast & IGDv2/CGNAT UPnP, `/ikaris tune`, optional Prometheus/JSON metrics endpoint, smart hotspot filtering, `/ikaris ping`, universal two-way `server-yamls.*` mirror, and CI headless boot smoke test) to **IkarisMC `1.2.3`**.
+- **Version bump:** promoted the full v4–v8 upgrade suite (signature smooth-TPS engines, `IkarisNmsHooks` Leaf tick-loop wiring, anti-bufferbloat chunk pacing, opt-in plugin-lag attribution, schema migrator `config-version: 8`, `/ikaris host` local-host multiplayer with LAN broadcast & IGDv2/CGNAT UPnP, `/ikaris tune`, optional Prometheus/JSON metrics endpoint, smart hotspot filtering, `/ikaris ping`, universal two-way `server-yamls.*` mirror, and CI headless boot smoke test) to **IkarisMC `1.2.4`**.
 - **Removed bundled launch scripts (`launch/start.bat`, `launch/start.sh`, `tests/launcher.py`):** matches Paper, Purpur, and Leaf releases by shipping the server jar directly (run `/ikaris tune jvm` for tailored Java 25 flags).
 - **Fixed `/ikaris perf` measuring 50 ms tick intervals instead of real CPU MSPT (`IkarisTickProfiler`, `IkarisServerHooks`, `IkarisTickBudget`, `IkarisNmsHooks`):** switched live tick sampling from tick-start wall-clock gaps (`recordTick()`) to Paper/Leaf's real per-tick CPU durations (`Bukkit.getTickTimes()` via `recordBatchNanos(...)` every 100 ticks + `Bukkit.getAverageTickTime()` via `updateLiveAvgMspt(...)` every 20 ticks), eliminating false `50.0 ms` MSPT, fake spikes, depressed smoothness scores, and prematurely throttled tick/entity budgets on healthy 20 TPS servers.
 - **Fixed aggressive dropped-item merging (`IkarisProfiles`):** reverted `spigot.yml` profile defaults from `merge-radius.item: 3.0 / 3.5` (which merged dropped items 6–7 blocks apart and through walls) back to vanilla/Paper default **`0.5`**, dropped the `merge-radius.exp: 3.5 / 4.0` override (keeping vanilla `-1`), and added a one-time safe `v1 -> v2` marker migration that resets only those exact legacy defaults without overwriting custom admin edits.
@@ -38,6 +38,7 @@ Newest first. Builds are source overlays: a full Paperweight/Leaf build and plug
     - **Leash villagers** (`gameplay.leash-villagers: false`) — Right-Click with a Lead.
     - **Percentage sleep skip** (`gameplay.sleep-percentage: 50`) — skips night & clears storm when the configured share of overworld players sleep.
     - **Safe owner-protected death graves** (`gameplay.death-graves: false`) — places a PDC-tagged chest at death (up to 27 stacks, overflow drops normally) protected from non-owner open/break.
+- **Executor race fix & docs sync (`IkarisExecutors`, all `.md` files):** decremented `IO_ACTIVE` / released `IO_PERMITS` (and updated `COMPLETED_COMPUTE`) *before* completing returned `CompletableFuture`s so `.join()`/`.get()` callers always observe freed slots; synced all Markdown documentation (`README.md`, `docs/*`, `IkarisMC-Features.md`, `patches/README.md`, `SECURITY.md`) to `1.2.4` / `config-version: 10`.
 
 ### Inbuilt Local-Host Multiplayer & Normal-Host Safety (v8)
 - **LAN World Auto-Discovery (`IkarisLanBroadcaster`, `network.lan-broadcast: false`):**

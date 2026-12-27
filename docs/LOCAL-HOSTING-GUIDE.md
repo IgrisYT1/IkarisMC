@@ -59,3 +59,22 @@ security:
 ## 5. Moving to a Normal VPS / Panel Host Later
 
 No cleanup is needed! On Pterodactyl, Docker, or Kubernetes hosts, IkarisMC detects the container/panel environment and runs in clean **normal host mode** automatically. Keep `network.auto-upnp: false` and `network.lan-broadcast: false` for the cleanest logs.
+
+## 6. Optional Live Web Dashboard (`network.metrics-*`)
+
+IkarisMC ships an off-by-default single-page dark-mode Live Web Dashboard (TPS/MSPT/Smoothness SVG chart, RAM/GC bar, player pings, alerts, and Nether/End toggles):
+
+```yaml
+network:
+  metrics-bind: "127.0.0.1"
+  metrics-enabled: true
+  metrics-port: 9100
+  metrics-token: "put-a-long-random-password-here"
+```
+
+Run `/ikaris reload` (or restart) to start it live.
+
+- **Local PC:** keep `metrics-bind: "127.0.0.1"` and open `http://127.0.0.1:9100/` (no port forwarding needed).
+- **VPS / Panel with an extra port:** allocate 1 extra port in your host panel's **Network** tab, set `metrics-bind: "0.0.0.0"`, set `metrics-port` to that port, **always** set a strong `metrics-token`, then open `http://<server-ip>:<port>/` *(plain HTTP — prefer a reverse proxy or HTTPS tunnel for public access)*.
+- **VPS with SSH (no extra firewall port):** keep `127.0.0.1:9100`, run `ssh -L 9100:127.0.0.1:9100 user@your-vps-ip`, and open `http://127.0.0.1:9100/`.
+- **Strict shared host (no extra port, no SSH):** the web page cannot be reached directly. Use `/ikaris perf`, `/ikaris report`, `/ikaris about`, `/ikaris dimension`, and **outbound Discord webhook alerts** (`alerts.discord-webhook-*`), which work on every host.

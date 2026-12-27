@@ -1,4 +1,4 @@
-# IkarisMC 1.2.3 — Feature & Config Reference
+# IkarisMC 1.2.4 — Feature & Config Reference
 
 **Base:** Leaf `ver/26.3` (Minecraft 26.3, Java 25, Paperweight). **Goals:** maximum stable TPS, full Paper/Leaf plugin compatibility (EssentialsX, ClearLag, Vulcan, GrimAC, SkinsRestorer, Chunky), and no changes to vanilla farm mechanics.
 
@@ -26,16 +26,16 @@ Everything below lives in `ikaris/ikaris.yml`. Sections and the keys inside them
 - **`alerts.anticheat-discord-alerts`** *(default: `true`)* — Automatically tags and sends a Discord alert when GrimAC or Vulcan flags a player (requires `discord-webhook-enabled`).
 - **`alerts.anticheat-discord-webhook-url`** *(default: `""`)* — Optional separate Discord webhook URL for GrimAC/Vulcan alerts (falls back to `discord-webhook-url` if blank).
 - **`alerts.anticheat-min-vl`** *(default: `5`)* — Minimum GrimAC/Vulcan violation level before sending a Discord cheater alert.
-- **`alerts.discord-webhook-enabled`** *(default: `false`)* — Opt-in: sends async Discord alerts on TPS drops, Watchdog stalls, Lag Guard triggers, and auto-restarts.
+- **`alerts.discord-webhook-enabled`** *(default: `false`)* — Opt-in: sends async Discord alerts on TPS drops, Watchdog stalls, Lag Guard/Lag Shield triggers, and auto-restarts.
+- **`alerts.discord-webhook-high-ping-alerts`** *(default: `false`)* — Sends a Discord alert when sustained average player ping stays above `discord-webhook-high-ping-ms`.
+- **`alerts.discord-webhook-high-ping-ms`** *(default: `150`)* — Sustained average ping threshold (ms) for Discord high-ping alerts.
+- **`alerts.discord-webhook-memory-leak-alerts`** *(default: `true`)* — Sends a Discord alert when `IkarisMemoryGuard` detects a sustained post-GC heap leak streak.
 - **`alerts.discord-webhook-tps-alerts`** *(default: `false`)* — Enables Discord alerts when TPS drops below `discord-webhook-tps-threshold`.
 - **`alerts.discord-webhook-tps-threshold`** *(default: `18.0`)* — TPS threshold below which a Discord TPS-drop alert is sent.
 - **`alerts.discord-webhook-url`** *(default: `""`)* — Main Discord webhook URL (`https://discord.com/api/webhooks/...`).
 - **`alerts.emergency-save-discord-webhook-url`** *(default: `""`)* — Optional separate Discord webhook URL for pre-crash emergency save alerts (falls back to `discord-webhook-url` if blank).
 - **`alerts.grief-warning-discord-alerts`** *(default: `true`)* — Alerts Discord with world and `X, Y, Z` coordinates when a new player places TNT bursts (`>= 3`), pours lava, or spawns a Wither.
 - **`alerts.grief-warning-discord-webhook-url`** *(default: `""`)* — Optional separate Discord webhook URL for new-player grief warnings (falls back to `discord-webhook-url` if blank).
-- **`alerts.discord-webhook-high-ping-alerts`** *(default: `false`)* — Opt-in Discord alert for sustained high player ping.
-- **`alerts.discord-webhook-high-ping-ms`** *(default: `150`)* — Ping threshold (ms) for high-ping Discord alerts.
-- **`alerts.discord-webhook-memory-leak-alerts`** *(default: `true`)* — Sends a Discord alert when `IkarisMemoryGuard` detects a sustained heap leak streak.
 - **`alerts.grief-warning-max-playtime-minutes`** *(default: `30`)* — Playtime threshold (minutes) below which a player is treated as new for grief warnings.
 
 ## 2. Server Display (`display.*`)
@@ -46,11 +46,11 @@ Everything below lives in `ikaris/ikaris.yml`. Sections and the keys inside them
 
 - **`gameplay.anvil-color-codes`** *(default: `true`)* — Translates `&` color codes when renaming items in an anvil.
 - **`gameplay.armor-stand-arms`** *(default: `true`)* — Newly placed armor stands spawn with arms enabled.
-- **`gameplay.armor-stand-poses`** *(default: `true`)* — Bedrock-style posable armor stands: `Sneak + Right-Click` cycles all 13 official Bedrock poses (saved in PDC, skips marker holograms, respects claim plugins).
+- **`gameplay.armor-stand-poses`** *(default: `true`)* — Sneak + Right-Click any non-marker armor stand (main hand) to cycle all **13 official Bedrock poses** (saved in PDC with action-bar feedback; skips hologram marker stands).
 - **`gameplay.bed-click-resets-phantoms`** *(default: `false`)* — Right-clicking a bed in the Overworld resets the phantom insomnia timer without sleeping.
 - **`gameplay.colored-signs`** *(default: `true`)* — Translates `&` color codes on signs.
 - **`gameplay.death-coords-message`** *(default: `true`)* — Privately whispers exact `X, Y, Z` and dimension to players when they die.
-- **`gameplay.death-graves`** *(default: `false`)* — Opt-in safe owner-protected death chest (up to 27 stacks; overflow drops normally; PDC-tagged and protected from non-owner open/break).
+- **`gameplay.death-graves`** *(default: `false`)* — Places an owner-protected PDC-tagged `CHEST` at the death spot holding up to 27 stacks (overflow drops normally; owner & OPs can open/break).
 - **`gameplay.disable-bed-explosion`** *(default: `false`)* — Prevents beds from exploding in the Nether and End.
 - **`gameplay.disable-creeper-grief`** *(default: `false`)* — Prevents creeper explosions from breaking blocks.
 - **`gameplay.disable-crop-trampling`** *(default: `false`)* — Prevents players and mobs from trampling farmland.
@@ -62,16 +62,16 @@ Everything below lives in `ikaris/ikaris.yml`. Sections and the keys inside them
 - **`gameplay.ender-pearl-damage`** *(default: `true`)* — Set to `false` to disable damage from ender pearls.
 - **`gameplay.fast-villager-restock`** *(default: `false`)* — Resets villager trade uses immediately when interacted with.
 - **`gameplay.invisible-item-frames`** *(default: `false`)* — `Shift + Right-Click` an item frame with Shears to toggle invisibility.
-- **`gameplay.leash-villagers`** *(default: `false`)* — Opt-in: `Right-Click` a villager with a Lead to leash it.
-- **`gameplay.lock-item-frames`** *(default: `false`)* — Opt-in: `Sneak + Right-Click` an item frame with a Stick to lock/unlock it.
+- **`gameplay.leash-villagers`** *(default: `false`)* — Right-Click a villager with a `LEAD` to leash it (consumes 1 lead in survival).
+- **`gameplay.lock-item-frames`** *(default: `false`)* — Sneak + Right-Click an item frame with a `STICK` to lock/unlock it (`setFixed`; does not conflict with Shears).
 - **`gameplay.player-head-drops`** *(default: `true`)* — Drops the victim's player head on PvP kills.
 - **`gameplay.remove-anvil-repair-cap`** *(default: `true`)* — Removes the vanilla 39-level `Too Expensive!` anvil limit.
-- **`gameplay.right-click-harvest`** *(default: `true`)* — Right-click mature wheat, carrots, potatoes, beetroots, or nether wart to harvest and replant cleanly (deducts 1 seed/crop, no duping, respects claim plugins).
+- **`gameplay.right-click-harvest`** *(default: `true`)* — Right-Click mature wheat, carrots, potatoes, beetroots, or nether wart (empty hand or hoe) to harvest & auto-replant (deducts 1 seed/crop to prevent duplication).
 - **`gameplay.silk-touch-spawners`** *(default: `false`)* — Allows mining mob spawners with Silk Touch.
-- **`gameplay.sit-on-stairs`** *(default: `false`)* — Opt-in: right-click right-side-up stairs or bottom slabs with an empty hand to sit (auto-cleans seat entities).
-- **`gameplay.sleep-percentage`** *(default: `50`)* — Percentage of overworld players needed sleeping to skip night and clear storms.
+- **`gameplay.sit-on-stairs`** *(default: `false`)* — Right-Click right-side-up stairs or bottom slabs with an empty hand and clear headroom to sit (seat entity cleaned up on dismount/quit/death/shutdown).
+- **`gameplay.sleep-percentage`** *(default: `50`)* — Percentage (`0`–`100`) of overworld players required to skip night & clear storms (`0` disables).
 
-## 4. Lag Guard Spike Protection (`lag-guard.*`)
+## 4. Lag Guard & Runaway Shield (`lag-guard.*`)
 
 - **`lag-guard.enabled`** *(default: `true`)* — Master toggle for emergency spike protection.
 - **`lag-guard.hopper-throttle`** *(default: `false`)* — Opt-in: throttles hopper transfers when MSPT exceeds `mspt-threshold + 10ms` (`false` by default for zero farm nerfs).
@@ -79,11 +79,11 @@ Everything below lives in `ikaris/ikaris.yml`. Sections and the keys inside them
 - **`lag-guard.mob-cap-cleanup`** *(default: `true`)* — Trims excess unnamed mobs above `max-mobs-per-chunk` during MSPT spikes.
 - **`lag-guard.mspt-threshold`** *(default: `45.0`)* — MSPT threshold before Lag Guard protections activate.
 - **`lag-guard.redstone-throttle`** *(default: `false`)* — Opt-in: adds cooldowns to rapid redstone clocks during MSPT spikes (`false` by default for zero farm nerfs).
-- **`lag-guard.runaway-shield-enabled`** *(default: `true`)* — Per-chunk runaway/lag-machine shield (`IkarisLagShield`): bounded rotating scan every 100 ticks (5s, max 800 chunks) trimming extreme single-chunk pile-ups while leaving normal farms, named items, and ridden vehicles untouched.
-- **`lag-guard.runaway-shield-max-arrows`** *(default: `120`)* — Max arrows per chunk before Lag Shield trims excess.
-- **`lag-guard.runaway-shield-max-items`** *(default: `250`)* — Max unnamed ground items per chunk before Lag Shield trims excess.
-- **`lag-guard.runaway-shield-max-tnt`** *(default: `32`)* — Max primed TNT per chunk before Lag Shield trims excess.
-- **`lag-guard.runaway-shield-max-vehicles`** *(default: `48`)* — Max empty unnamed vehicles per chunk before Lag Shield trims excess.
+- **`lag-guard.runaway-shield-enabled`** *(default: `true`)* — Bounded rotating scan (every 100 ticks / 5s, max 800 chunks) that trims only offending lag-machine chunks down to threshold while leaving normal farms, named items, and ridden vehicles untouched.
+- **`lag-guard.runaway-shield-max-arrows`** *(default: `120`)* — Max `AbstractArrow` entities per chunk (`0` disables this category).
+- **`lag-guard.runaway-shield-max-items`** *(default: `250`)* — Max unnamed dropped `Item` entities per chunk (`0` disables this category).
+- **`lag-guard.runaway-shield-max-tnt`** *(default: `32`)* — Max `TNTPrimed` entities per chunk (`0` disables this category).
+- **`lag-guard.runaway-shield-max-vehicles`** *(default: `48`)* — Max empty, unnamed `Vehicle` entities (boats/minecarts) per chunk (`0` disables this category).
 
 ## 5. Audit & Diagnostic Logging (`logging.*`)
 
@@ -93,14 +93,14 @@ Everything below lives in `ikaris/ikaris.yml`. Sections and the keys inside them
 - **`logging.player-logs`** *(default: `true`)* — Writes per-player logs in `logs/players/<Player>.log` plus `players/players-names.txt`.
 - **`logging.retention-days`** *(default: `14`)* — Auto-deletes archived `.log.gz` and old player logs older than N days on boot (`0` = keep forever).
 
-## 6. Networking & Local Hosting (`network.*`)
+## 6. Networking, Local Hosting & Live Web Dashboard (`network.*`)
 
 - **`network.auto-upnp`** *(default: `false`)* — Automatically forwards `server-port` via UPnP **IGDv2/IGDv1** on home routers, warns on **CGNAT** (`100.64.0.0/10`, private WAN IPs), and auto-skips on VPS/Docker/Pterodactyl hosts.
 - **`network.lan-broadcast`** *(default: `false`)* — Pure-Java UDP multicast announcer (`224.0.2.60:4445`, `TTL=1`) so friends on the same Wi-Fi/hotspot see the server under **Multiplayer → LAN Worlds** (auto-skips on VPS/Docker/Pterodactyl hosts; live toggle via `/ikaris host lan on|off`).
-- **`network.metrics-bind`** *(default: `"127.0.0.1"`)* — Bind address for the optional Prometheus/JSON metrics server.
-- **`network.metrics-enabled`** *(default: `false`)* — Opt-in JDK `HttpServer` serving the dark-mode **Live Web Dashboard** (`/` and `/dashboard`), `/metrics` (Prometheus), `/metrics.json`, `/health`, and token- + Origin-protected `POST /api/dimension?dim=nether|end&enabled=true|false` from cached snapshots.
-- **`network.metrics-port`** *(default: `9100`)* — Port for the optional metrics server.
-- **`network.metrics-token`** *(default: `""`)* — Optional Bearer token for metrics auth.
+- **`network.metrics-bind`** *(default: `"127.0.0.1"`)* — Bind address for the optional Live Web Dashboard & metrics server (keep `127.0.0.1` unless exposing an extra port with a strong `metrics-token`).
+- **`network.metrics-enabled`** *(default: `false`)* — Opt-in JDK `HttpServer` serving the self-contained dark-mode **Live Web Dashboard** (`/`, `/dashboard`), Prometheus `/metrics`, JSON `/metrics.json`, `/health`, and token-protected `POST /api/dimension`. *(Requires an accessible HTTP port, local PC, or SSH tunnel; see `docs/LOCAL-HOSTING-GUIDE.md`.)*
+- **`network.metrics-port`** *(default: `9100`)* — Port for the optional Live Web Dashboard & metrics server (`1024`–`65535`).
+- **`network.metrics-token`** *(default: `""`)* — Bearer token required for `/metrics`, `/metrics.json`, `/health`, and `POST /api/dimension`. Always set a strong random token before exposing remotely.
 
 ## 7. Performance, AI, Threading & Auto-Restart (`performance.*`)
 
@@ -134,7 +134,7 @@ Everything below lives in `ikaris/ikaris.yml`. Sections and the keys inside them
 - **`performance.goal-selector-throttling`** *(default: `true`)* — Reduces idle mob `GoalSelector` re-evaluation frequency without slowing active goals.
 - **`performance.optimize-path-follow`** *(default: `true`)* — Avoids `BlockPos` allocations in `PathNavigation#followThePath`. *Informational:* Leaf 26.3 already ships this optimization permanently enabled, so this switch cannot turn it on or off. Kept so old configs still load.
 - **`performance.pathfinding-threads`** *(default: `0`)* — Async pathfinding thread count (`0` = auto-detect from CPU cores; synced to Leaf).
-- **`performance.plugin-lag-attribution`** *(default: `false`)* — Opt-in zero-invasive background stack sampler (`/ikaris plugins start|stop|reset`) + isolated Spark bridge.
+- **`performance.plugin-lag-attribution`** *(default: `false`)* — Opt-in zero-invasive background stack sampler (200 ms) attributing MSPT spikes to plugin packages, plus isolated Spark reflection bridge (`/ikaris plugins [start|stop|reset]`).
 - **`performance.profile`** *(default: `auto`)* — Hardware profile: `auto`, `low-end`, `balanced`, `high-end` or `custom`. A profile writes a tested set of server YAML values once per profile change (restart once to load them); `custom` never touches them. See `LOW-END-GUIDE.md`.
 - **`performance.sensor-throttling`** *(default: `true`)* — Spreads Villager & Piglin Brain sensor scans across 4 ticks. *Informational:* Leaf 26.3 already ships this optimization permanently enabled, so this switch cannot turn it on or off. Kept so old configs still load.
 - **`performance.simd-map-rendering`** *(default: `true`)* — Uses an L1-cache O(1) RGB555 lookup table for fast map color matching.
@@ -173,37 +173,43 @@ Everything below lives in `ikaris/ikaris.yml`. Sections and the keys inside them
 
 - `/creator` — attribution.
 - `/entities` — entity counts.
-- `/ikaris about` (aliases `info`, `brand`) — formatted IkarisMC identity and live health card.
+- `/ikaris about` (aliases `info`, `brand`) — identity & live health card (version, upstream base, Java, CPUs, heap, uptime, smoothness, MSPT, players).
 - `/ikaris backup` — atomic async zip backup of `ikaris/`, `players/`, `config/`, `server.properties`, `bukkit.yml`, `spigot.yml`, `purpur.yml`, `commands.yml`, and `permissions.yml` into `backups/`.
 - `/ikaris cmdwhitelist <add|remove|list> <player|uuid>` — manage `players/cmd-whitelist.json`.
-- `/ikaris dimension [status | nether|end <on|off|evacuate>]` (alias `dim`) — live Nether & End toggle synced two-way with `server.properties` and `bukkit.yml` (`allow-end`), zero restart required.
+- `/ikaris dimension [status | nether|end <on|off|evacuate>]` (alias `/ikaris dim`) — view or toggle The Nether / The End live with zero restart (two-way synced between `server.properties` and `bukkit.yml`).
 - `/ikaris doctor` — read-only checklist: Java version, heap, view/simulation distance, online-mode without a proxy, `sync-chunk-writes`, `network-compression-threshold`, `enable-rcon`, auto-restart wrapper, named borderless worlds, chunk-timing mode and plugin count.
 - `/ikaris help [section]` — short feature summary, or the keys of one section (in-memory, zero disk I/O).
 - `/ikaris host [lan on|off]` (alias `/ikaris net`) — multiplayer & local-hosting status (host mode, LAN join IP, LAN broadcast toggle, UPnP/CGNAT status, Playit.gg status, and login throttle).
 - `/ikaris hotspots [world] [all]` — top 5 laggiest chunks (O(N log K)) with a clickable `[TP]` button. On healthy servers (`TPS >= 19.0`, `MSPT < 35 ms`), trivial chunks are suppressed unless `all` is specified.
-- `/ikaris perf` (alias `/ikaris telemetry`) — live Smoothness Score (`0–100`), tick-budget scale %, burst smoother state, MSPT avg/p50/p95/p99/max/jitter, spikes/hitches, 20 s sparkline histogram, heap %, alloc rate (MB/s), GC %, and leak streak.
+- `/ikaris perf` (alias `/ikaris telemetry`) — live Smoothness Score (`0–100`), tick-budget scale %, burst smoother state, real CPU MSPT avg/p50/p95/p99/max/jitter (from `Bukkit.getTickTimes()`), spikes/hitches, 20 s sparkline histogram, heap %, alloc rate (MB/s), GC %, and leak streak.
 - `/ikaris phases [world]` — adaptive AI range %, adaptive `GoalSelector` rate, per-world tick-phase breakdown (`entities`, `block-entities`, `random-ticks`, `chunk-source`, `misc`), and top 8 slowest entity types.
 - `/ikaris ping [player]` — read-only ping & jitter diagnostics (min/avg/p95/max/jitter, server-induced ms floor, and server-vs-network diagnosis).
 - `/ikaris playit` — download the playit.gg plugin into `plugins/`.
 - `/ikaris plugins [start|stop|reset]` — opt-in zero-invasive plugin-lag attribution (200 ms background stack samples + isolated Spark bridge).
-- `/ikaris reload` — reload `ikaris/ikaris.yml`, run schema migrations if needed, sync all server YAMLs two-way, and reconfigure metrics/profiler/profiles.
-- `/ikaris report` — TPS, MSPT, peak MSPT, smoothness score, p95/p99/jitter, tick budget, AI range %, anti-bufferbloat chunk pacing %, burst state, memory status, distances, top hotspot (`None (healthy)` when smooth), bottleneck diagnosis, thread stats, active profile, governor level, chunk-timing state, online ping summary, and top plugin if sampled.
+- `/ikaris reload` — reload `ikaris/ikaris.yml`, run schema migrations if needed, sync dimensions & all server YAMLs two-way, and reconfigure dashboard/metrics/profiler/profiles.
+- `/ikaris report` — TPS, MSPT, peak MSPT, smoothness score, p95/p99/jitter, tick budget, AI range %, anti-bufferbloat chunk pacing %, burst state, Lag Shield (`alerts/trimmed`), memory status, distances, top hotspot (`None (healthy)` when smooth), bottleneck diagnosis, thread stats, active profile, governor level, chunk-timing state, online ping summary, and top plugin if sampled.
 - `/ikaris tune [all|jvm|network|chunks]` — read-only host-tuning helper generating copy-paste Java 25 JVM flags, `server.properties` latency settings, `Chunky` pre-gen commands, Paper chunk limits, and Linux TCP BBR `sysctl` settings.
 - `/ikaris yaml <list|sync>` — list all discovered server YAML files mirrored under `server-yamls.*` with key counts, or force an immediate two-way sync.
 - `/ping`, `/ram`, `/threads`, `/tps`, `/tpsbar [on|off]`, `/uptime` — performance and utility commands (`/threads` includes completed/rejected counts and tick-budget %).
 
 ## 12. Core Systems & Developer API
 
-- **1.2.2 / 1.2.3 Additions:** `IkarisLagShield` (per-chunk runaway pile-up shield), `IkarisMetricsServer` Live Web Dashboard (`/` & `/dashboard` + `POST /api/dimension`), `IkarisVanillaPlus` (right-click harvest, sleep %, sit on stairs, lock frames, leash villagers, death graves), `IkarisArmorStandPoses` (13 Bedrock poses), `IkarisDimensionManager` (`server.properties` <-> `bukkit.yml` sync + live portal guards), `IkarisIdentity` (ANSI startup/shutdown banners, `SystemReport` crash diagnostics, default MOTD, `/ikaris about`), live `PlayerChunkSender` chunk-batch pacing, and Paper `v3` world defaults.
-- **New v7 Systems:** `IkarisConfigMigrator` (top-level `config-version: 10` with automatic `.v<old>.bak` backup and key renames), `IkarisChunkPacer` (verified Paper anti-bufferbloat chunk limits + burst-aware pacing telemetry), `IkarisPluginProfiler` (opt-in zero-invasive plugin-lag attribution + isolated Spark bridge), `IkarisHostTuner` (`/ikaris tune`), and `IkarisMetricsServer` (off-by-default JDK `HttpServer` Prometheus `/metrics`, `/metrics.json`, `/health` on `127.0.0.1:9100`).
-- **New v7 Config Keys (all A–Z):** `alerts.discord-webhook-high-ping-alerts` (`false`), `alerts.discord-webhook-high-ping-ms` (`150`), `alerts.discord-webhook-memory-leak-alerts` (`true`), `network.metrics-bind` (`"127.0.0.1"`), `network.metrics-enabled` (`false`), `network.metrics-port` (`9100`), `network.metrics-token` (`""`), `performance.plugin-lag-attribution` (`false`).
-- **Signature Smooth-TPS Engines:** `IkarisTickProfiler` (zero-alloc 60 s ring buffer + percentiles + sparkline), `IkarisTickBudget` (phase-staggered scheduling + dynamic commit pacing), `IkarisMemoryGuard` (heap, alloc rate, GC %, leak-streak detection), `IkarisBurstGuard` (join/teleport/chunk-load burst smoothing), `IkarisEntityTimings` (per-world phases + top entity types), `IkarisEntityBudget` (adaptive distant AI activation range with safe floors), `IkarisPingMonitor` (read-only EMA ping/jitter & server-vs-network diagnostics), and `IkarisNmsHooks` (65,536-entry vanilla-precision trig LUT, adaptive `goalSelectorRate`, wired into `ServerLevel` random-ticks and `tickNonPassenger0` entity timing).
+- **Flagship 1.2.4 Systems (`config-version: 10`):**
+  - `IkarisMetricsServer` — off-by-default JDK `HttpServer` (`127.0.0.1:9100`) serving the zero-CDN dark-mode **Live Web Dashboard** (`/`, `/dashboard`), Prometheus `/metrics`, JSON `/metrics.json`, `/health`, and Bearer-token + Origin-protected `POST /api/dimension`.
+  - `IkarisLagShield` — bounded rotating scan (every 5s, max 800 chunks) trimming only runaway single-chunk pile-ups (arrows, primed TNT, unnamed items, empty unnamed vehicles) with Discord/OP/log alerts.
+  - `IkarisVanillaPlus` — zero-plugin SMP QoL suite (`right-click-harvest`, `sit-on-stairs`, `lock-item-frames`, `leash-villagers`, `sleep-percentage`, `death-graves`), claim-safe at `EventPriority.HIGH` (`ignoreCancelled = true`).
+  - `IkarisDimensionManager` — direct `allow-nether` & `allow-end` toggles in `server.properties` two-way synced with `bukkit.yml` `settings.allow-end` plus live zero-restart enforcement.
+  - `IkarisArmorStandPoses` — all 13 official Bedrock Edition armor stand poses persisted in PDC (skips marker hologram stands).
+  - `IkarisIdentity` & `IkarisGuiTheme` — ANSI-aware 64-col startup/shutdown cards, `SystemReport` crash-report hook, branded default MOTD, `/ikaris about`, and desktop GUI live 2s telemetry pill strip.
+- **Core v7–v8 Systems:** `IkarisConfigMigrator` (top-level `config-version: 10` with automatic `.v<old>.bak` backup and key renames), `IkarisChunkPacer` (Paper anti-bufferbloat chunk limits + live `PlayerChunkSender` batch scaling), `IkarisPluginProfiler` (opt-in stack sampler + isolated Spark bridge), `IkarisHostTuner` (`/ikaris tune`), `IkarisLanBroadcaster` (LAN discovery), and `IkarisNetworkManager` (IGDv2/IGDv1 UPnP + CGNAT detection).
+- **Signature Smooth-TPS Engines:** `IkarisTickProfiler` (zero-alloc 60 s ring buffer fed by real CPU MSPT via `Bukkit.getTickTimes()`), `IkarisTickBudget` (phase-staggered scheduling + dynamic commit pacing), `IkarisMemoryGuard` (heap, alloc rate, GC %, leak-streak detection), `IkarisBurstGuard` (join/teleport/chunk-load burst smoothing), `IkarisEntityTimings` (per-world phases + top entity types), `IkarisEntityBudget` (adaptive distant AI activation range with safe floors), `IkarisPingMonitor` (read-only EMA ping/jitter & server-vs-network diagnostics), and `IkarisNmsHooks` (65,536-entry vanilla-precision trig LUT, adaptive `goalSelectorRate`, wired into `ServerLevel` random-ticks and `tickNonPassenger0` entity timing).
 - **Developer API (`ikaris-api`):** `IkarisAPI` (including `getMsptP95`, `getMsptP99`, `getMsptJitter`, `getSmoothnessScore`, `getGcTimePercent`, `getHeapUsedPercent`, `getSpikeCount60s`, `isBurstSmoothingActive`, `getMemoryStatus`), `IkarisTpsDropEvent`, `HotspotSnapshot`.
 - **Leaf `ver/26.3` base:** inherits the Paper, Gale, Purpur and Lithium work in the pinned upstream. The overlay does not implement parallel world ticking or NMS entity tracking.
 - **IkarisLeafBridge:** imports upstream YAML defaults into clean IkarisMC sections and syncs edits back, using the real Leaf 26.3 key paths.
 - **Plugin Compatibility Matrix:** see `docs/PLUGIN-COMPATIBILITY.md`.
 - **Security monitors:** GrimAC and Vulcan flag hooks, IP tracking in `players/player-ips.json` and `players/ip-history.json`, new-player TNT/lava/Wither grief warnings.
 - **Spawn protection default:** `spawn-protection` defaults to `0` instead of `16`.
-- **Dark desktop GUI:** branded Swing console with a clickable `IgrisGaming` link (use `--nogui` on servers).
+- **Vanilla item merge radius:** profiles keep `merge-radius.item: 0.5` and leave `merge-radius.exp` at vanilla `-1`.
+- **Dark desktop GUI:** branded Swing console with cyan accent border, live 2s telemetry pill strip, and clickable `IgrisGaming` link (use `--nogui` on servers).
 - **Brand integrity:** `IkarisBrand` verifies the `Made By IgrisGaming` attribution at boot.
 - **Feature guide:** the jar writes this file to `ikaris/IkarisMC-Features.md` on boot.
