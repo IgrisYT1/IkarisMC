@@ -75,9 +75,13 @@ jobs:
               cd leaf-upstream
               for p in "$GITHUB_WORKSPACE"/patches/*.patch; do
                 [ -f "$p" ] || continue
-                echo "Applying patch: $(basename "$p")"
-                git apply --check "$p"
-                git apply "$p"
+                name="$(basename "$p")"
+                echo "Applying patch: $name"
+                if git apply --check "$p"; then
+                  git apply "$p"
+                else
+                  echo "::warning::Patch $name did not apply cleanly against current Leaf ver/26.3; falling back to guarded source injector."
+                fi
               done
             )
           fi
@@ -98,7 +102,21 @@ jobs:
                   out.extend(r.rglob(name))
               return out
 
-          # AsyncPathfinding enabled via patches/0001-enable-async-pathfinding.patch
+          # Enable AsyncPathfinding default resiliently (independent of upstream line numbers/neighboring fields)
+          ap_files = find_files("AsyncPathfinding.java")
+          if ap_files:
+              for ap in ap_files:
+                  t = ap.read_text(encoding="utf-8")
+                  t_new, n = re.subn(r'(\bpublic\s+static\s+boolean\s+enabled\s*=\s*)false(\s*;)', r'\g<1>true\g<2>', t, count=1)
+                  if n:
+                      ap.write_text(t_new, encoding="utf-8")
+                      print(f"Patched AsyncPathfinding.java (enabled=true) ({ap})")
+                  elif re.search(r'\bpublic\s+static\s+boolean\s+enabled\s*=\s*true\s*;', t):
+                      print(f"AsyncPathfinding.java already enabled=true ({ap})")
+                  else:
+                      print(f"::warning::AsyncPathfinding.java format changed; leaving upstream default ({ap})")
+          else:
+              print("::warning::AsyncPathfinding.java not found; IkarisProfiles will still manage async-pathfinding in YAML.")
 
           for cs in find_files("CraftServer.java"):
               t = cs.read_text(encoding="utf-8")
@@ -158,9 +176,37 @@ jobs:
                       gs.write_text(t_new, encoding="utf-8")
                       print("Patched GoalSelector.java with idle goal throttling.")
 
-          # Wire IkarisNmsHooks entity-type timing via clean wrapper (same pattern as patches/0005; zero body edits)
+          # Wire IkarisChunkTimings + IkarisNmsHooks (fallback if patches/0005 shifted upstream) and entity-type timing
           for sl in find_files("ServerLevel.java"):
               t = sl.read_text(encoding="utf-8")
+              changed = False
+              if "tickChunk0" not in t and "IkarisChunkTimings.active" not in t:
+                  cpat = re.compile(r'([ \t]*)(public\s+void\s+tickChunk\s*\(\s*(?:final\s+)?LevelChunk\s+(\w+)\s*,\s*(?:final\s+)?int\s+(\w+)\s*\)\s*\{)')
+                  cm = cpat.search(t)
+                  if cm:
+                      indent, sig, chunk, speed = cm.group(1), cm.group(2), cm.group(3), cm.group(4)
+                      cwrap = (
+                          f"{indent}{sig}\n"
+                          f"{indent}    if (!com.ikaris.core.concurrent.IkarisChunkTimings.active()) {{\n"
+                          f"{indent}        this.tickChunk0({chunk}, {speed});\n"
+                          f"{indent}        return;\n"
+                          f"{indent}    }}\n"
+                          f"{indent}    final long ikarisChunkStart = System.nanoTime();\n"
+                          f"{indent}    try {{\n"
+                          f"{indent}        this.tickChunk0({chunk}, {speed});\n"
+                          f"{indent}    }} finally {{\n"
+                          f"{indent}        final long ikarisChunkElapsed = System.nanoTime() - ikarisChunkStart;\n"
+                          f"{indent}        final ChunkPos ikarisChunkPos = {chunk}.getPos();\n"
+                          f"{indent}        final String ikarisWorldName = this.getWorld().getName();\n"
+                          f"{indent}        com.ikaris.core.concurrent.IkarisChunkTimings.recordNanos(ikarisWorldName, ikarisChunkPos.getMinBlockX() >> 4, ikarisChunkPos.getMinBlockZ() >> 4, ikarisChunkElapsed);\n"
+                          f"{indent}        com.ikaris.core.concurrent.IkarisNmsHooks.onWorldPhaseNanos(ikarisWorldName, com.ikaris.core.concurrent.IkarisEntityTimings.Phase.RANDOM_TICKS, ikarisChunkElapsed);\n"
+                          f"{indent}    }}\n"
+                          f"{indent}}}\n\n"
+                          f"{indent}private void tickChunk0(final LevelChunk {chunk}, final int {speed}) {{"
+                      )
+                      t = t[:cm.start()] + cwrap + t[cm.end():]
+                      changed = True
+                      print(f"Patched ServerLevel#tickChunk fallback with IkarisChunkTimings ({sl})")
               if "tickNonPassenger0" not in t and "onEntityTypeTickNanos" not in t:
                   pat = re.compile(r'([ \t]*)(public\s+void\s+tickNonPassenger\s*\(\s*(?:final\s+)?Entity\s+(\w+)\s*\)\s*\{)')
                   m = pat.search(t)
@@ -183,8 +229,10 @@ jobs:
                           f"{indent}private void tickNonPassenger0(final Entity {ent}) {{"
                       )
                       t = t[:m.start()] + wrapper + t[m.end():]
-                      sl.write_text(t, encoding="utf-8")
+                      changed = True
                       print(f"Patched ServerLevel#tickNonPassenger with IkarisNmsHooks.onEntityTypeTickNanos ({sl})")
+              if changed:
+                  sl.write_text(t, encoding="utf-8")
 
           # Wire real anti-bufferbloat chunk-batch pacing into PlayerChunkSender (zero packet reordering)
           for pcs in find_files("PlayerChunkSender.java"):

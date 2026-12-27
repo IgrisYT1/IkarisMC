@@ -76,21 +76,36 @@ try {
         Copy-Item -Force $FeaturesSrc (Join-Path $ResDir "IkarisMC-Features.md")
     }
 
-    # Apply any real git .patch files from patches/ before fallback hooks
+    # Apply any real git .patch files from patches/; warn and fall back to guarded injectors on upstream hunk shifts
     $PatchDir = Join-Path $Root "patches"
     if (Test-Path $PatchDir) {
         Get-ChildItem -Path $PatchDir -Filter "*.patch" | Sort-Object Name | ForEach-Object {
             Write-Host "  -> Applying patch $($_.Name)..."
             git apply --check "$($_.FullName)"
-            if ($LASTEXITCODE -ne 0) { throw "Patch check failed for $($_.Name)" }
-            git apply "$($_.FullName)"
-            if ($LASTEXITCODE -ne 0) { throw "Patch apply failed for $($_.Name)" }
+            if ($LASTEXITCODE -eq 0) {
+                git apply "$($_.FullName)"
+                if ($LASTEXITCODE -ne 0) { throw "Patch apply failed for $($_.Name)" }
+            } else {
+                Write-Warning "Patch $($_.Name) did not apply cleanly against current Leaf $LeafBranch; falling back to guarded source injector."
+            }
         }
     }
 
     $srcRoots = @("leaf-server/src/main/java", "paper-server/src/main/java", "leaf-server/src/minecraft/java") | Where-Object { Test-Path $_ }
 
-    # AsyncPathfinding enabled via patches/0001-enable-async-pathfinding.patch
+    # AsyncPathfinding.java: enable default resiliently (independent of upstream line numbers/neighboring fields)
+    Get-ChildItem -Path $srcRoots -Recurse -Filter "AsyncPathfinding.java" | ForEach-Object {
+        $ap = [System.IO.File]::ReadAllText($_.FullName)
+        $apNew = [regex]::Replace($ap, '(\bpublic\s+static\s+boolean\s+enabled\s*=\s*)false(\s*;)', '${1}true${2}', 1)
+        if ($apNew -ne $ap) {
+            [System.IO.File]::WriteAllText($_.FullName, $apNew, $utf8NoBom)
+            Write-Host "  -> Patched AsyncPathfinding.java (enabled=true)."
+        } elseif ($ap -match '\bpublic\s+static\s+boolean\s+enabled\s*=\s*true\s*;') {
+            Write-Host "  -> AsyncPathfinding.java already enabled=true."
+        } else {
+            Write-Warning "AsyncPathfinding.java format changed; leaving upstream default."
+        }
+    }
 
     # CraftServer.java: brand + register IkarisServerHooks
     Get-ChildItem -Path $srcRoots -Recurse -Filter "CraftServer.java" | ForEach-Object {
@@ -169,18 +184,32 @@ try {
         }
     }
 
-    # ServerLevel.java: clean tickNonPassenger0 wrapper feeding IkarisNmsHooks.onEntityTypeTickNanos
+    # ServerLevel.java: fallback tickChunk0 (for patches/0005) + tickNonPassenger0 wrappers
     Get-ChildItem -Path $srcRoots -Recurse -Filter "ServerLevel.java" | ForEach-Object {
         $s = [System.IO.File]::ReadAllText($_.FullName)
+        $changed = $false
+        if ($s -notmatch "tickChunk0" -and $s -notmatch "IkarisChunkTimings\.active") {
+            $cm = [regex]::Match($s, '([ \t]*)(public\s+void\s+tickChunk\s*\(\s*(?:final\s+)?LevelChunk\s+(\w+)\s*,\s*(?:final\s+)?int\s+(\w+)\s*\)\s*\{)')
+            if ($cm.Success) {
+                $ind = $cm.Groups[1].Value; $sig = $cm.Groups[2].Value; $ch = $cm.Groups[3].Value; $sp = $cm.Groups[4].Value
+                $cwrap = "$ind$sig`n$ind    if (!com.ikaris.core.concurrent.IkarisChunkTimings.active()) {`n$ind        this.tickChunk0($ch, $sp);`n$ind        return;`n$ind    }`n$ind    final long ikarisChunkStart = System.nanoTime();`n$ind    try {`n$ind        this.tickChunk0($ch, $sp);`n$ind    } finally {`n$ind        final long ikarisChunkElapsed = System.nanoTime() - ikarisChunkStart;`n$ind        final ChunkPos ikarisChunkPos = $ch.getPos();`n$ind        final String ikarisWorldName = this.getWorld().getName();`n$ind        com.ikaris.core.concurrent.IkarisChunkTimings.recordNanos(ikarisWorldName, ikarisChunkPos.getMinBlockX() >> 4, ikarisChunkPos.getMinBlockZ() >> 4, ikarisChunkElapsed);`n$ind        com.ikaris.core.concurrent.IkarisNmsHooks.onWorldPhaseNanos(ikarisWorldName, com.ikaris.core.concurrent.IkarisEntityTimings.Phase.RANDOM_TICKS, ikarisChunkElapsed);`n$ind    }`n$ind}`n`n$ind" + "private void tickChunk0(final LevelChunk $ch, final int $sp) {"
+                $s = $s.Substring(0, $cm.Index) + $cwrap + $s.Substring($cm.Index + $cm.Length)
+                $changed = $true
+                Write-Host "  -> Patched ServerLevel#tickChunk fallback with IkarisChunkTimings."
+            }
+        }
         if ($s -notmatch "tickNonPassenger0" -and $s -notmatch "onEntityTypeTickNanos") {
             $m = [regex]::Match($s, '([ \t]*)(public\s+void\s+tickNonPassenger\s*\(\s*(?:final\s+)?Entity\s+(\w+)\s*\)\s*\{)')
             if ($m.Success) {
                 $ind = $m.Groups[1].Value; $sig = $m.Groups[2].Value; $ent = $m.Groups[3].Value
                 $wrap = "$ind$sig`n$ind    if (!com.ikaris.core.concurrent.IkarisEntityTimings.active()) {`n$ind        this.tickNonPassenger0($ent);`n$ind        return;`n$ind    }`n$ind    final long ikarisEntStart = System.nanoTime();`n$ind    try {`n$ind        this.tickNonPassenger0($ent);`n$ind    } finally {`n$ind        com.ikaris.core.concurrent.IkarisNmsHooks.onEntityTypeTickNanos(this.getWorld().getName(), $ent.getBukkitEntity().getType().name(), System.nanoTime() - ikarisEntStart);`n$ind    }`n$ind}`n`n$ind" + "private void tickNonPassenger0(final Entity $ent) {"
                 $s = $s.Substring(0, $m.Index) + $wrap + $s.Substring($m.Index + $m.Length)
-                [System.IO.File]::WriteAllText($_.FullName, $s, $utf8NoBom)
+                $changed = $true
                 Write-Host "  -> Patched ServerLevel#tickNonPassenger with IkarisNmsHooks.onEntityTypeTickNanos."
             }
+        }
+        if ($changed) {
+            [System.IO.File]::WriteAllText($_.FullName, $s, $utf8NoBom)
         }
     }
 
